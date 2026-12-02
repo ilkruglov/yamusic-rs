@@ -1,8 +1,9 @@
 //! Значок в области уведомлений, как у оригинала: клик сворачивает и разворачивает окно,
 //! правый клик — меню с управлением плеером.
 
+use crate::config::log;
 use crate::sys::wide;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::ptr::{null, null_mut};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
@@ -10,13 +11,16 @@ use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     RegisterHotKey, UnregisterHotKey, VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE, VK_MEDIA_PREV_TRACK,
 };
-use windows_sys::Win32::UI::Shell::{Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW};
+use windows_sys::Win32::UI::Shell::{Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 const CLASS: &str = "yamusic_rs_tray";
 const WM_TRAY: u32 = WM_APP + 1;
 /// Второй запуск просит уже работающий экземпляр показать окно.
 const WM_WAKE: u32 = WM_APP + 2;
+const RETRY_TIMER: usize = 1;
+const RETRY_MS: u32 = 2000;
+const RETRY_MAX: u32 = 30;
 
 /// Медиаклавиши клавиатуры: id горячей клавиши и код клавиши.
 const MEDIA_KEYS: [(i32, u16); 3] = [(1, VK_MEDIA_PLAY_PAUSE), (2, VK_MEDIA_NEXT_TRACK), (3, VK_MEDIA_PREV_TRACK)];
@@ -50,6 +54,8 @@ struct Tray {
     hwnd: HWND,
     icon: HICON,
     taskbar_created: u32,
+    /// Сколько раз подряд значок не добавился.
+    failed: Cell<u32>,
     on_event: Rc<dyn Fn(Event)>,
     state: Box<dyn Fn() -> MenuState>,
 }
@@ -139,10 +145,38 @@ fn notify_data(hwnd: HWND, icon: HICON) -> NOTIFYICONDATAW {
     nid
 }
 
-fn add_icon(hwnd: HWND, icon: HICON) {
-    let nid = notify_data(hwnd, icon);
-    unsafe {
-        Shell_NotifyIconW(NIM_ADD, &nid);
+impl Tray {
+    fn add_icon(&self) {
+        let nid = notify_data(self.hwnd, self.icon);
+        unsafe {
+            // У уже стоящего значка NIM_ADD возвращает ошибку.
+            if Shell_NotifyIconW(NIM_ADD, &nid) != 0 || Shell_NotifyIconW(NIM_MODIFY, &nid) != 0 {
+                KillTimer(self.hwnd, RETRY_TIMER);
+                if self.failed.replace(0) > 0 {
+                    log("значок в трее добавлен");
+                }
+                return;
+            }
+            let failed = self.failed.get() + 1;
+            self.failed.set(failed);
+            if failed == 1 {
+                log(format!("значок в трее не добавлен: {}", std::io::Error::last_os_error()));
+            }
+            if failed < RETRY_MAX {
+                SetTimer(self.hwnd, RETRY_TIMER, RETRY_MS, None);
+            } else {
+                log(format!("значок в трее не добавлен и с {failed}-й попытки"));
+                KillTimer(self.hwnd, RETRY_TIMER);
+                self.failed.set(0);
+            }
+        }
+    }
+}
+
+/// Принимать сообщение от проводника, когда приложение запущено от администратора.
+fn allow_message(hwnd: HWND, msg: u32) {
+    if unsafe { ChangeWindowMessageFilterEx(hwnd, msg, MSGFLT_ALLOW, null_mut()) } == 0 {
+        log(format!("фильтр сообщений трея: {}", std::io::Error::last_os_error()));
     }
 }
 
@@ -159,15 +193,17 @@ pub fn install(on_event: impl Fn(Event) + 'static, state: impl Fn() -> MenuState
         RegisterClassW(&wc);
         let hwnd = CreateWindowExW(0, class.as_ptr(), class.as_ptr(), 0, 0, 0, 0, 0, null_mut(), null_mut(), inst, null());
         if hwnd.is_null() {
+            log(format!("окно трея: {}", std::io::Error::last_os_error()));
             return;
         }
         let icon = load_icon();
         let msg = wide("TaskbarCreated");
         let taskbar_created = RegisterWindowMessageW(msg.as_ptr());
-        add_icon(hwnd, icon);
-        TRAY.with(|t| {
-            *t.borrow_mut() = Some(Tray { hwnd, icon, taskbar_created, on_event: Rc::new(on_event), state: Box::new(state) })
-        });
+        allow_message(hwnd, WM_TRAY);
+        allow_message(hwnd, taskbar_created);
+        let tray = Tray { hwnd, icon, taskbar_created, failed: Cell::new(0), on_event: Rc::new(on_event), state: Box::new(state) };
+        tray.add_icon();
+        TRAY.with(|t| *t.borrow_mut() = Some(tray));
     }
 }
 
@@ -202,7 +238,7 @@ pub fn wake_existing() -> bool {
     }
 }
 
-fn emit(e: Event) {
+pub fn emit(e: Event) {
     let _ = slint::invoke_from_event_loop(move || {
         let f = TRAY.with(|t| t.borrow().as_ref().map(|t| t.on_event.clone()));
         if let Some(f) = f {
@@ -262,6 +298,14 @@ fn show_menu(hwnd: HWND) {
     }
 }
 
+fn add_again() {
+    TRAY.with(|t| {
+        if let Ok(t) = t.try_borrow() {
+            t.iter().for_each(Tray::add_icon);
+        }
+    });
+}
+
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_TRAY => {
@@ -285,10 +329,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             emit(Event::Show);
             0
         }
+        WM_TIMER if wp == RETRY_TIMER => {
+            add_again();
+            0
+        }
         _ => {
-            let recreate = TRAY.with(|t| t.borrow().as_ref().filter(|t| t.taskbar_created == msg && msg != 0).map(|t| t.icon));
-            if let Some(icon) = recreate {
-                add_icon(hwnd, icon);
+            if TRAY.with(|t| t.borrow().as_ref().is_some_and(|t| t.taskbar_created == msg && msg != 0)) {
+                add_again();
                 return 0;
             }
             DefWindowProcW(hwnd, msg, wp, lp)

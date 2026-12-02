@@ -19,6 +19,8 @@ const PROJECT_URL: &str = env!("CARGO_PKG_REPOSITORY");
 /// Discord принимает не больше 5 обновлений статуса за 20 секунд.
 const RATE_MAX: usize = 5;
 const RATE_WINDOW: Duration = Duration::from_secs(20);
+/// После такой паузы активность пропадает из профиля.
+const PAUSE_MAX: Duration = Duration::from_secs(10 * 60);
 /// Discord ограничивает тексты 128 символами, а подпись кнопки — 32, но сервер
 /// считает именно байты UTF-8. Если лимит превышен, он молча выбрасывает всю
 /// активность, хотя клиент отвечает «принято»: статус виден только себе.
@@ -252,6 +254,7 @@ impl Discord {
         let mut retry_at = Instant::now();
         // Отправки за последние 20 секунд: Discord принимает не больше пяти.
         let mut sends: VecDeque<Instant> = VecDeque::new();
+        let mut paused_at: Option<Instant> = None;
         loop {
             thread::sleep(Duration::from_secs(1));
             let cfg = self.cfg.lock().unwrap().clone();
@@ -295,9 +298,15 @@ impl Discord {
             let Some(c) = conn.as_mut() else { continue };
 
             let s = player.state();
-            // Загрузка следующего трека и пауза не должны гасить статус: иначе он мигает
+            let long_pause = if s.playing {
+                paused_at = None;
+                false
+            } else {
+                paused_at.get_or_insert_with(Instant::now).elapsed() >= PAUSE_MAX
+            };
+            // Загрузка следующего трека и короткая пауза не должны гасить статус: иначе он мигает
             // и пропадает из профиля на каждой смене трека.
-            let track = if s.status == Status::Ready { s.track.clone() } else { None };
+            let track = if s.status == Status::Ready && !long_pause { s.track.clone() } else { None };
             let res = match track {
                 Some(_) if s.loading => Ok(()), // дождёмся трека, показанное оставляем как есть
                 Some(t) => {

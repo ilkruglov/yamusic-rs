@@ -26,6 +26,7 @@ export struct PRow {
     cover: image,
     explicit: bool,
     pos: string,
+    best: bool,
 }
 
 export struct PBlock {
@@ -63,6 +64,8 @@ export struct PPage {
 export global Pages {
     in property <PPage> page;
     in property <bool> shown;
+    // Играет трек с этой страницы.
+    in property <bool> here;
     in-out property <length> scroll;
     in-out property <string> query;
     callback card(int, int);
@@ -237,7 +240,8 @@ component TrackLine inherits Rectangle {
     height: 76px;
     property <bool> current: root.item.id != "" && root.item.id == Now.track-id;
     background: self.current ? T.card : transparent;
-    if root.item.pos != "": Text {
+    // Место трека в альбоме, у играющего вместо него точка.
+    if root.item.pos != "" && !(root.plain && root.current): Text {
         x: root.plain ? 16px : 8px;
         width: root.plain ? 32px : 24px;
         height: parent.height;
@@ -248,6 +252,13 @@ component TrackLine inherits Rectangle {
         horizontal-alignment: center;
         vertical-alignment: center;
     }
+    if root.item.best: Image {
+        x: root.item.pos != "" ? 4px : 2px;
+        width: 12px;
+        height: 12px;
+        source: root.icons.best;
+        colorize: T.fg.with-alpha(0.50);
+    }
     property <length> left: root.plain ? -12px : root.item.pos != "" ? 36px : 16px;
     if !root.plain: Cover {
         x: root.left;
@@ -256,8 +267,8 @@ component TrackLine inherits Rectangle {
         height: 52px;
         source: root.item.cover;
     }
-    if root.current && !root.plain: Rectangle {
-        x: root.left + 22px;
+    if root.current: Rectangle {
+        x: root.plain ? 28px : root.left + 22px;
         y: 34px;
         width: 8px;
         height: 8px;
@@ -416,10 +427,10 @@ component ArtistHead inherits Rectangle {
             clicked => { root.action(1); }
         }
         RoundButton {
-            icon: root.icons.play;
+            icon: Pages.here && Now.playing ? root.icons.pause : root.icons.play;
             fill: #ff0;
             tint: #000;
-            label: "Слушать";
+            label: Pages.here && Now.playing ? "Пауза" : "Слушать";
             clicked => { root.action(2); }
         }
         RoundButton {
@@ -509,11 +520,11 @@ component AlbumHead inherits Rectangle {
             clicked => { root.action(0); }
         }
         RoundButton {
-            icon: root.icons.play;
+            icon: Pages.here && Now.playing ? root.icons.pause : root.icons.play;
             fill: #ff0;
             tint: #000;
             label-color: #fffbe6;
-            label: "Слушать";
+            label: Pages.here && Now.playing ? "Пауза" : "Слушать";
             clicked => { root.action(2); }
         }
     }
@@ -571,11 +582,11 @@ component ListHead inherits Rectangle {
             clicked => { root.action(0); }
         }
         RoundButton {
-            icon: root.icons.play;
+            icon: Pages.here && Now.playing ? root.icons.pause : root.icons.play;
             fill: #ff0;
             tint: #000;
             label-color: T.fg.with-alpha(0.50);
-            label: "Слушать";
+            label: Pages.here && Now.playing ? "Пауза" : "Слушать";
             clicked => { root.action(2); }
         }
         RoundButton {
@@ -1407,7 +1418,7 @@ component BlockView inherits Rectangle {
             Image {
                 width: 36px;
                 height: 36px;
-                source: root.icons.play;
+                source: Pages.here && Now.playing ? root.icons.pause : root.icons.play;
                 colorize: T.fg;
             }
             TouchArea {

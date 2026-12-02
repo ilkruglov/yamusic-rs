@@ -15,6 +15,7 @@ enum Row {
 struct HistState {
     shown: Option<Arc<Data>>,
     model: Option<Rc<VecModel<HistRow>>>,
+    covers: covers::Recent,
     rows: Vec<Row>,
     ys: Vec<f32>,
     ends: Vec<f32>,
@@ -188,6 +189,12 @@ impl Ctx {
     fn hist_cover(self: &Rc<Self>, i: usize) {
         let Some((data, row)) = self.hist_row(i) else { return };
         let Some(model) = HS.with(|h| h.borrow().model.clone()) else { return };
+        let far = HS.with(|h| h.borrow_mut().covers.touch(i));
+        if let Some((far, mut r)) = far.and_then(|far| Some((far, model.row_data(far)?))) {
+            r.cover = Image::default();
+            r.item.cover = Image::default();
+            model.set_row_data(far, r);
+        }
         let has = |r: &HistRow| if r.kind == 1 { r.cover.size().width > 0 } else { r.item.cover.size().width > 0 };
         if model.row_data(i).is_none_or(|r| has(&r)) {
             return;
@@ -199,7 +206,7 @@ impl Ctx {
             _ => return,
         };
         let Some(uri) = uri else { return };
-        self.images.get_cancellable(&crate::api::pic(&uri, size), size, move |img| {
+        self.images.get_shown(&crate::api::pic(&uri, size), size, move |img| {
             if let Some(mut r) = model.row_data(i) {
                 match r.kind {
                     1 => r.cover = img.clone(),

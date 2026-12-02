@@ -2,7 +2,7 @@
 
 import { Theme } from "theme.slint";
 import { Icons, Icon, Cover, NavCircle, ScrollBar } from "widgets.slint";
-import { T, App } from "state.slint";
+import { T, App, CardItem } from "state.slint";
 
 // «Исполнители» из коллекции: топ месяца (карточки от 228) и понравившиеся (от 178).
 export component MyArtistsPage inherits Rectangle {
@@ -115,9 +115,16 @@ export component MyArtistsPage inherits Rectangle {
             font-weight: 700;
             color: Theme.controls-color-primary-text-enabled-variant;
         }
-        for a[i] in App.my-artists: Rectangle {
+        // Исполнители есть только у строк на экране.
+        property <length> row-h: ls + 92px;
+        property <int> row-now: max(0, floor((-self.content-y - liked-y - 80px) / row-h));
+        property <int> first: 0;
+        changed row-now => { self.first = self.row-now; }
+        for k in min(App.my-artists.length - flick.first * flick.lc, (ceil(flick.height / flick.row-h) + 1) * flick.lc): Rectangle {
+            property <int> i: flick.first * flick.lc + k;
+            property <CardItem> a: App.my-artists[i];
             x: pad + mod(i, flick.lc) * (flick.ls + 24px);
-            y: flick.liked-y + 80px + floor(i / flick.lc) * (flick.ls + 92px);
+            y: flick.liked-y + 80px + floor(i / flick.lc) * flick.row-h;
             width: flick.ls;
             height: flick.ls + 28px;
             Cover {

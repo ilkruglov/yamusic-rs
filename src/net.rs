@@ -69,7 +69,7 @@ pub struct Net {
     pub toast: Toast,
 }
 
-fn plural(n: u64, one: &str, few: &str, many: &str) -> String {
+pub fn plural(n: u64, one: &str, few: &str, many: &str) -> String {
     let (m10, m100) = (n % 10, n % 100);
     let w = if m10 == 1 && m100 != 11 {
         one

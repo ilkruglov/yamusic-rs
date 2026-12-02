@@ -4,7 +4,7 @@ import { Theme } from "theme.slint";
 import { Icons, Icon, Cover, Pic, Shimmer, ExplicitMark, NavCircle, ScrollBar } from "widgets.slint";
 import { T, App, LBlock, LCard, LTab, ChartRow, TrackItem } from "state.slint";
 import { TrackRow, ChartLine } from "rows.slint";
-import { CarouselArrow, PlaylistCardActions } from "shelf.slint";
+import { CarouselArrow, CardPlay, PlaylistCardActions } from "shelf.slint";
 
 // Заголовок блока: 24/26, стрелка «Смотреть всё», описание 14/20, обложка 58 слева (Премьера).
 component LHeader inherits Rectangle {
@@ -135,19 +135,6 @@ component LTile inherits Rectangle {
         round: card.round;
         radius: Theme.radius-size-l;
         source: card.cover;
-        if ta.has-hover && card.playlist-target == "": Rectangle {
-            background: #00000033;
-            Rectangle {
-                x: card.round ? (parent.width - 48px) / 2 : 12px;
-                y: parent.height - 60px;
-                width: 48px;
-                height: 48px;
-                border-radius: 24px;
-                background: play-ta.has-hover ? #ffffff3d : #ffffff29;
-                Icon { source: Icons.play-filled; size: 48px; colorize: #ffffff; }
-                play-ta := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.play(); } }
-            }
-        }
     }
     // Чарт книг: место и движение слева от названия.
     if chart: Text {
@@ -228,9 +215,13 @@ component LTile inherits Rectangle {
         height: root.size;
         mouse-cursor: MouseCursor.pointer;
         clicked => { root.open(); }
-        if ta.has-hover && root.card.playlist-target != "": PlaylistCardActions {
+        if ta.has-hover && !root.card.round && root.card.playlist-target != "": PlaylistCardActions {
             target: root.card.playlist-target;
             title: root.card.title;
+        }
+        if ta.has-hover && (root.card.round || root.card.playlist-target == ""): CardPlay {
+            round: root.card.round;
+            clicked => { root.play(); }
         }
     }
     TouchArea {
@@ -246,8 +237,11 @@ component Strip inherits Rectangle {
     in property <int> count;
     in property <length> step;
     in property <length> item-w;
+    in property <bool> near;
     in-out property <int> first: 0;
     out property <int> fit: max(1, floor((self.width - item-w) / step) + 1);
+    // Карточек на виду: целые и одна обрезанная справа.
+    out property <int> shown: near ? clamp(count - first, 0, fit + 1) : 0;
     out property <bool> can-back: first > 0;
     out property <bool> can-forward: first + fit < count;
     out property <length> shift: -first * step;
@@ -308,15 +302,18 @@ component LikesHistory inherits Rectangle {
 component AlbumPromo inherits Rectangle {
     in property <LBlock> block;
     in property <int> index;
+    in property <bool> near;
     property <length> w: (self.width - 32px) / 3;
-    strip := Strip { count: block.cards.length; step: root.w + 16px; item-w: root.w; width: root.width; }
+    strip := Strip { near: root.near; count: block.cards.length; step: root.w + 16px; item-w: root.w; width: root.width; }
     hdr := LHeader { x: 0; y: 0; width: root.width; block: root.block; index: root.index; arrows: block.cards.length > 3; can-back: strip.can-back; can-forward: strip.can-forward; back => { strip.back(); } forward => { strip.forward(); } }
     height: 26px + 19px + 214px + 48px;
     Rectangle {
         y: 45px;
         height: 214px + 48px;
         clip: true;
-        for c[i] in block.cards: Rectangle {
+        for k in strip.shown: Rectangle {
+            property <int> i: strip.first + k;
+            property <LCard> c: block.cards[i];
             x: strip.shift + i * (root.w + 16px);
             width: root.w;
             Rectangle {
@@ -408,15 +405,18 @@ component ReleaseCard inherits Rectangle {
 component SimplePromo inherits Rectangle {
     in property <LBlock> block;
     in property <int> index;
+    in property <bool> near;
     property <length> w: (self.width - 32px) / 3;
-    strip := Strip { count: block.cards.length; step: root.w + 16px; item-w: root.w; width: root.width; }
+    strip := Strip { near: root.near; count: block.cards.length; step: root.w + 16px; item-w: root.w; width: root.width; }
     LHeader { x: 0; y: 0; width: root.width; block: root.block; index: root.index; arrows: block.cards.length > 3; can-back: strip.can-back; can-forward: strip.can-forward; back => { strip.back(); } forward => { strip.forward(); } }
     height: 45px + 80px;
     Rectangle {
         y: 45px;
         height: 80px;
         clip: true;
-        for c[i] in block.cards: ReleaseCard {
+        for k in strip.shown: ReleaseCard {
+            property <int> i: strip.first + k;
+            property <LCard> c: block.cards[i];
             x: strip.shift + i * (root.w + 16px);
             width: root.w;
             card: c;
@@ -430,14 +430,17 @@ component SimplePromo inherits Rectangle {
 component NewReleases inherits Rectangle {
     in property <LBlock> block;
     in property <int> index;
-    strip := Strip { count: block.cards.length; step: 356px; item-w: 340px; width: root.width; }
+    in property <bool> near;
+    strip := Strip { near: root.near; count: block.cards.length; step: 356px; item-w: 340px; width: root.width; }
     LHeader { x: 0; y: 0; width: root.width; block: root.block; index: root.index; arrows: block.cards.length > strip.fit; can-back: strip.can-back; can-forward: strip.can-forward; back => { strip.back(); } forward => { strip.forward(); } }
     height: 48px + 298px;
     Rectangle {
         y: 48px;
         height: 298px;
         clip: true;
-        for c[i] in block.cards: Rectangle {
+        for k in strip.shown: Rectangle {
+            property <int> i: strip.first + k;
+            property <LCard> c: block.cards[i];
             x: strip.shift + i * 356px;
             width: 340px;
             Rectangle {
@@ -521,10 +524,11 @@ component VibeButton inherits Rectangle {
 component VibeSets inherits Rectangle {
     in property <LBlock> block;
     in property <int> index;
+    in property <bool> near;
     property <length> w: (self.width - 32px) / 3;
     property <[LCard]> cards: block.cards;
     property <length> top: block.tabs.length > 0 ? 97px : block.title == "" ? 0px : block.desc != "" ? 62px : 45px;
-    strip := Strip { count: cards.length; step: root.w + 16px; item-w: root.w; width: root.width; }
+    strip := Strip { near: root.near; count: cards.length; step: root.w + 16px; item-w: root.w; width: root.width; }
     if block.title != "": LHeader { x: 0; y: 0; width: root.width; block: root.block; index: root.index; arrows: cards.length > 3; can-back: strip.can-back; can-forward: strip.can-forward; back => { strip.back(); } forward => { strip.forward(); } }
     height: top + 64px;
     HorizontalLayout {
@@ -542,7 +546,9 @@ component VibeSets inherits Rectangle {
         y: root.top;
         height: 64px;
         clip: true;
-        for c[i] in cards: VibeButton {
+        for k in strip.shown: VibeButton {
+            property <int> i: strip.first + k;
+            property <LCard> c: cards[i];
             x: strip.shift + i * (root.w + 16px);
             width: root.w;
             card: c;
@@ -571,12 +577,13 @@ component Neuro inherits Rectangle {
 component Cards inherits Rectangle {
     in property <LBlock> block;
     in property <int> index;
+    in property <bool> near;
     in property <length> size: 191px;
     in property <length> gap: 16px;
     in property <bool> chart;
     in property <bool> with-tabs;
     property <length> top: (block.desc != "" ? 62px : 45px) + (with-tabs ? 60px : 0px);
-    strip := Strip { count: block.cards.length; step: root.size + root.gap; item-w: root.size; width: root.width; }
+    strip := Strip { near: root.near; count: block.cards.length; step: root.size + root.gap; item-w: root.size; width: root.width; }
     LHeader { x: 0; y: 0; width: root.width; block: root.block; index: root.index; arrows: block.cards.length > strip.fit; can-back: strip.can-back; can-forward: strip.can-forward; back => { strip.back(); } forward => { strip.forward(); } }
     if with-tabs: HorizontalLayout {
         y: 37px;
@@ -595,7 +602,9 @@ component Cards inherits Rectangle {
         y: root.top;
         height: root.height - root.top;
         clip: true;
-        for c[i] in block.cards: LTile {
+        for k in strip.shown: LTile {
+            property <int> i: strip.first + k;
+            property <LCard> c: block.cards[i];
             x: strip.shift + i * (root.size + root.gap);
             y: 0;
             size: root.size;
@@ -612,14 +621,17 @@ component Cards inherits Rectangle {
 component Mixes inherits Rectangle {
     in property <LBlock> block;
     in property <int> index;
-    strip := Strip { count: block.cards.length; step: 207px; item-w: 191px; width: root.width; }
+    in property <bool> near;
+    strip := Strip { near: root.near; count: block.cards.length; step: 207px; item-w: 191px; width: root.width; }
     LHeader { x: 0; y: 0; width: root.width; block: root.block; index: root.index; arrows: block.cards.length > strip.fit; can-back: strip.can-back; can-forward: strip.can-forward; back => { strip.back(); } forward => { strip.forward(); } }
     height: 45px + 18px + 115px + 8px + 48px;
     Rectangle {
         y: 45px;
         height: root.height - 45px;
         clip: true;
-        for c[i] in block.cards: Rectangle {
+        for k in strip.shown: Rectangle {
+            property <int> i: strip.first + k;
+            property <LCard> c: block.cards[i];
             x: strip.shift + i * 207px;
             width: 191px;
             Rectangle {
@@ -760,16 +772,19 @@ export component ConcertTile inherits Rectangle {
 component Concerts inherits Rectangle {
     in property <LBlock> block;
     in property <int> index;
+    in property <bool> near;
     property <bool> big: block.kind == "CONCERTS_BIG";
     property <length> w: big ? (self.width - 32px) / 3 : 186px;
-    strip := Strip { count: block.cards.length; step: big ? root.w + 16px : 202px; item-w: big ? root.w : 186px; width: root.width; }
+    strip := Strip { near: root.near; count: block.cards.length; step: big ? root.w + 16px : 202px; item-w: big ? root.w : 186px; width: root.width; }
     LHeader { x: 0; y: 0; width: root.width; block: root.block; index: root.index; arrows: block.cards.length > strip.fit; can-back: strip.can-back; can-forward: strip.can-forward; back => { strip.back(); } forward => { strip.forward(); } }
     height: 45px + (big ? 333px + 9px + 24px + 20px + 36px + 46px : 265px + 9px + 64px);
     Rectangle {
         y: 45px;
         height: root.height - 45px;
         clip: true;
-        for c[i] in block.cards: ConcertTile {
+        for k in strip.shown: ConcertTile {
+            property <int> i: strip.first + k;
+            property <LCard> c: block.cards[i];
             x: strip.shift + i * strip.step;
             width: root.w;
             big: root.big;
@@ -786,10 +801,17 @@ component ConcertGrid inherits Rectangle {
     property <int> cols: max(1, floor((self.width + 16px) / 202px));
     LHeader { x: 0; y: 0; width: root.width; block: root.block; index: root.index; }
     height: 42px + ceil(block.cards.length / cols) * 369px;
-    for c[i] in block.cards: ConcertTile {
+    // Концерты есть только у строк на экране.
+    in property <length> view-y;
+    in property <length> view-height;
+    property <int> row-now: max(0, floor((view-y - 42px) / 369px));
+    property <int> first: 0;
+    changed row-now => { root.first = root.row-now; }
+    for k in clamp(block.cards.length - first * cols, 0, (ceil(view-height / 369px) + 1) * cols): ConcertTile {
+        property <int> i: root.first * root.cols + k;
         x: mod(i, root.cols) * 202px;
         y: 42px + floor(i / root.cols) * 369px;
-        card: c;
+        card: block.cards[i];
         clicked => { App.landing-open(root.index, i); }
     }
 }
@@ -852,15 +874,18 @@ component TrackColumns inherits Rectangle {
 component Donations inherits Rectangle {
     in property <LBlock> block;
     in property <int> index;
+    in property <bool> near;
     property <length> w: (self.width - 32px) / 3;
-    strip := Strip { count: block.cards.length; step: root.w + 16px; item-w: root.w; width: root.width; }
+    strip := Strip { near: root.near; count: block.cards.length; step: root.w + 16px; item-w: root.w; width: root.width; }
     LHeader { x: 0; y: 0; width: root.width; block: root.block; index: root.index; arrows: block.cards.length > 3; can-back: strip.can-back; can-forward: strip.can-forward; back => { strip.back(); } forward => { strip.forward(); } }
     height: 53px + 156px;
     Rectangle {
         y: 53px;
         height: 156px;
         clip: true;
-        for c[i] in block.cards: Rectangle {
+        for k in strip.shown: Rectangle {
+            property <int> i: strip.first + k;
+            property <LCard> c: block.cards[i];
             x: strip.shift + i * (root.w + 16px);
             width: root.w;
             Cover { x: 0; y: 0; width: 156px; height: 156px; round: true; source: c.cover; }
@@ -967,14 +992,17 @@ component Special inherits Rectangle {
 component Promotions inherits Rectangle {
     in property <LBlock> block;
     in property <int> index;
-    strip := Strip { count: block.cards.length; step: 372px; item-w: 356px; width: root.width; }
+    in property <bool> near;
+    strip := Strip { near: root.near; count: block.cards.length; step: 372px; item-w: 356px; width: root.width; }
     LHeader { x: 0; y: 0; width: root.width; block: root.block; index: root.index; arrows: block.cards.length > strip.fit; can-back: strip.can-back; can-forward: strip.can-forward; back => { strip.back(); } forward => { strip.forward(); } }
     height: 45px + 236px + 8px + 36px;
     Rectangle {
         y: 45px;
         height: root.height - 45px;
         clip: true;
-        for c[i] in block.cards: Rectangle {
+        for k in strip.shown: Rectangle {
+            property <int> i: strip.first + k;
+            property <LCard> c: block.cards[i];
             x: strip.shift + i * 372px;
             width: 356px;
             Cover { y: 0; width: 356px; height: 236px; radius: Theme.radius-size-l; source: c.cover; }
@@ -1143,6 +1171,10 @@ component BlockView inherits VerticalLayout {
     // Курсор над страницей (в координатах колонки блоков): стрелки карусели видны только у блока под ним.
     in property <bool> pointer-in;
     in property <length> pointer-y;
+    // Видимая часть колонки: карточки блоков за её краями не создаются.
+    in property <length> view-y;
+    in property <length> view-height;
+    property <bool> near: self.y < view-y + view-height + 300px && self.y + self.height > view-y - 300px;
     property <bool> hot: pointer-in && pointer-y >= self.y && pointer-y < self.y + self.height;
     changed hot => {
         if hot {
@@ -1156,22 +1188,22 @@ component BlockView inherits VerticalLayout {
     padding-top: k == "LIKES_AND_HISTORY" ? 10px : k == "CONTINUE_LISTEN" ? 25px : 0px;
     if k == "TABS": PageTabs { }
     if k == "LIKES_AND_HISTORY": LikesHistory { block: root.block; index: root.index; }
-    if k == "ALBUM_PROMO": AlbumPromo { block: root.block; index: root.index; }
-    if k == "SIMPLE_ALBUM_PROMO": SimplePromo { block: root.block; index: root.index; }
+    if k == "ALBUM_PROMO": AlbumPromo { block: root.block; index: root.index; near: root.near; }
+    if k == "SIMPLE_ALBUM_PROMO": SimplePromo { block: root.block; index: root.index; near: root.near; }
     if k == "SPECIAL": Special { block: root.block; index: root.index; }
-    if k == "SETS_BY_WAVES" || k == "WAVES": VibeSets { block: root.block; index: root.index; }
-    if k == "NEW_RELEASES" || k == "EDITORIAL_NEW_RELEASES": NewReleases { block: root.block; index: root.index; }
-    if k == "IN_STYLE": Cards { block: root.block; index: root.index; size: 186px; with-tabs: true; }
-    if k == "CONCERTS_PERSONAL" || k == "CONCERTS_TOP" || k == "VIEWED_CONCERTS" || k == "CONCERTS_BIG": Concerts { block: root.block; index: root.index; }
-    if k == "CONCERTS_GRID": ConcertGrid { block: root.block; index: root.index; }
+    if k == "SETS_BY_WAVES" || k == "WAVES": VibeSets { block: root.block; index: root.index; near: root.near; }
+    if k == "NEW_RELEASES" || k == "EDITORIAL_NEW_RELEASES": NewReleases { block: root.block; index: root.index; near: root.near; }
+    if k == "IN_STYLE": Cards { block: root.block; index: root.index; near: root.near; size: 186px; with-tabs: true; }
+    if k == "CONCERTS_PERSONAL" || k == "CONCERTS_TOP" || k == "VIEWED_CONCERTS" || k == "CONCERTS_BIG": Concerts { block: root.block; index: root.index; near: root.near; }
+    if k == "CONCERTS_GRID": ConcertGrid { block: root.block; index: root.index; view-y: root.view-y - root.y; view-height: root.view-height; }
     if k == "SMART_OPEN_PLAYLIST" || k == "OPEN_PLAYLIST" || k == "NON_MUSIC_OPEN_PLAYLIST" || k == "CHART_TRACKS": TrackColumns { block: root.block; index: root.index; }
-    if k == "DONATIONS": Donations { block: root.block; index: root.index; }
+    if k == "DONATIONS": Donations { block: root.block; index: root.index; near: root.near; }
     if k == "NEUROMUSIC": Neuro { block: root.block; index: root.index; }
-    if k == "MIXES_MUSIC" || k == "MIXES_GRID": Mixes { block: root.block; index: root.index; }
-    if k == "EDITORIAL_PROMOTIONS": Promotions { block: root.block; index: root.index; }
+    if k == "MIXES_MUSIC" || k == "MIXES_GRID": Mixes { block: root.block; index: root.index; near: root.near; }
+    if k == "EDITORIAL_PROMOTIONS": Promotions { block: root.block; index: root.index; near: root.near; }
     if k == "CONTINUE_LISTEN": ContinueListen { block: root.block; index: root.index; }
-    if k == "CHART_ALBUMS": Cards { block: root.block; index: root.index; chart: true; }
-    if k == "CARDS": Cards { block: root.block; index: root.index; }
+    if k == "CHART_ALBUMS": Cards { block: root.block; index: root.index; near: root.near; chart: true; }
+    if k == "CARDS": Cards { block: root.block; index: root.index; near: root.near; }
     if k == "ITEM_LIST": ItemList { block: root.block; index: root.index; }
     if k == "OVERVIEW": Overview { block: root.block; }
     if k == "LOADING": Rectangle {
@@ -1232,7 +1264,7 @@ export component LandingPage inherits Rectangle {
                 height: 400px;
                 for i in 5: Shimmer { x: i * 207px; y: 0; width: 191px; height: 191px; border-radius: Theme.radius-size-l; }
             }
-            for b[i] in App.landing-blocks: BlockView { block: b; index: i; pointer-in: hover.has-hover; pointer-y: hover.mouse-y; }
+            for b[i] in App.landing-blocks: BlockView { block: b; index: i; view-y: -flick.content-y; view-height: flick.height; pointer-in: hover.has-hover; pointer-y: hover.mouse-y; }
         }
         }
     }

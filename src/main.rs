@@ -37,6 +37,8 @@ mod stream;
 mod sys;
 mod tags;
 #[cfg(windows)]
+mod thumbbar;
+#[cfg(windows)]
 mod tray;
 mod update;
 mod vibe;

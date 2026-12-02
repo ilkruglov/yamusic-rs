@@ -45,6 +45,9 @@ pub struct Config {
     /// Язык интерфейса Яндекса: ru, en, uz, kk — уходит в Accept-Language.
     pub lang: String,
     pub navbar_collapsed: bool,
+    pub hide_nav_trends: bool,
+    pub hide_nav_concerts: bool,
+    pub hide_nav_nonmusic: bool,
     /// smooth — все анимации, lite — без анимаций и с урезанными кэшами.
     pub mode: String,
     /// Куда скачивать треки. Пусто — Музыка\Яндекс Музыка.
@@ -57,6 +60,8 @@ pub struct Config {
     pub hidden_blocks: Vec<HiddenBlock>,
     /// Раз в полчаса спрашивать GitHub о новой версии.
     pub check_updates: bool,
+    /// Открывать страницу релиза вместо установки обновления из приложения.
+    pub update_notify_only: bool,
     /// «Треки 18+» в меню профиля.
     pub allow_explicit: bool,
     /// Добавлять треки в конец плейлиста, а не в начало.
@@ -105,12 +110,16 @@ impl Default for Config {
             eq_gains: [0.0; 10],
             lang: "ru".into(),
             navbar_collapsed: false,
+            hide_nav_trends: false,
+            hide_nav_concerts: false,
+            hide_nav_nonmusic: false,
             mode: "smooth".into(),
             download_dir: String::new(),
             download_flac: false,
             log_volume: false,
             hidden_blocks: Vec::new(),
             check_updates: true,
+            update_notify_only: false,
             allow_explicit: true,
             add_to_end: false,
             wave_motion: false,

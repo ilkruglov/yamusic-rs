@@ -29,6 +29,11 @@ fn handle(w: &slint::Window) -> isize {
     .unwrap_or(0)
 }
 
+/// Нулевой, пока окна нет.
+pub fn raw_handle(w: &slint::Window) -> HWND {
+    h(handle(w))
+}
+
 /// Окно уже создано: winit делает это не сразу после `show()`.
 pub fn created(w: &slint::Window) -> bool {
     handle(w) != 0
@@ -69,13 +74,14 @@ pub fn is_maximized(w: &slint::Window) -> bool {
 /// Мини-плееру не нужны Snap, разворачивание и системные края изменения размера.
 /// Меняем и флаги winit, и уже созданное окно, чтобы следующая смена свойств их не вернула.
 pub fn set_mini_mode(w: &slint::Window, mini: bool) {
-    use slint::winit_030::{winit::window::WindowButtons, WinitWindowAccessor};
+    use slint::winit_030::{winit::{platform::windows::WindowExtWindows, window::WindowButtons}, WinitWindowAccessor};
     w.with_winit_window(|ww| {
         if mini {
             ww.set_maximized(false);
         }
         ww.set_resizable(!mini);
         ww.set_enabled_buttons(if mini { WindowButtons::CLOSE | WindowButtons::MINIMIZE } else { WindowButtons::all() });
+        ww.set_skip_taskbar(mini);
     });
     let hwnd = handle(w);
     if hwnd == 0 {
@@ -367,8 +373,17 @@ pub fn preferred_languages() -> Vec<String> {
 
 /// Светлая ли тема Windows для приложений.
 pub fn system_light_theme() -> bool {
+    light_theme("AppsUseLightTheme")
+}
+
+/// Тема панели задач и её миниатюр, она бывает не такой, как у окон.
+pub fn taskbar_light_theme() -> bool {
+    light_theme("SystemUsesLightTheme")
+}
+
+fn light_theme(name: &str) -> bool {
     let path = wide(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
-    let name = wide("AppsUseLightTheme");
+    let name = wide(name);
     let mut value: u32 = 1;
     let mut size = 4u32;
     unsafe {

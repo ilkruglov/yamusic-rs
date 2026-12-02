@@ -8,6 +8,7 @@ export struct PlaylistCardState {
     pinned: bool,
     liked: bool,
     can-like: bool,
+    trailer: bool,
 }
 
 // Строка окна «Горячие клавиши»: подпись и клавиши по ячейкам («—» — пусто).
@@ -31,12 +32,23 @@ export struct TrackItem {
     // она ниже) и номер трека внутри диска; 0 — номер по порядку списка.
     shift: int,
     num: int,
+    // Дата выпуска на странице подкаста — вместо исполнителей; «Сегодня» и «Вчера» подсвечены.
+    date: string,
+    soon: bool,
 }
 
 // Заголовок «Диск N» («Сезон N» у подкаста) в списке альбома: место среди строк и текст.
 export struct DiskRow {
     slot: int,
     text: string,
+}
+
+// Строка сведений на вкладке «О подкасте» / «О книге»: подпись и значения; значение с id —
+// ссылка на страницу лейбла.
+export struct AboutLine {
+    title: string,
+    items: [string],
+    ids: [string],
 }
 
 export struct PinItem {
@@ -48,6 +60,7 @@ export struct PinItem {
 
 export struct CardItem {
     title: string,
+    // Действия при наведении: playlist:UID:KIND или album:ID:тип, у исполнителя artist:ID.
     playlist-target: string,
     subtitle: string,
     cover: image,
@@ -99,6 +112,7 @@ export struct LTab {
 // Карточка блока лендинга; блоку нужны только свои поля.
 export struct LCard {
     title: string,
+    // Действия при наведении: playlist:UID:KIND или album:ID:тип, у исполнителя artist:ID.
     playlist-target: string,
     subtitle: string,
     sub2: string,
@@ -231,6 +245,9 @@ export global App {
     in property <string> update-version;
     // Установщик скачивается.
     in property <bool> update-busy;
+    in property <bool> update-install-supported;
+    in property <bool> update-can-install;
+    in property <bool> update-notify-only;
     callback update-install();
     // «Что изменилось»: сравнение запущенной и новой версии на GitHub.
     callback update-changes();
@@ -369,7 +386,16 @@ export global App {
     in property <[DiskRow]> list-disks;
     in property <bool> list-loading;
     in property <int> list-current: -1;
+    // Играет этот список: в шапке пауза.
+    in property <bool> list-source;
     in-out property <string> list-filter;
+    // Подкаст, книга, сказка: подписи вкладок «О …» и списка (у музыки пусто), открытая вкладка
+    // (0 — «О …», по умолчанию, как у оригинала), сведения и «Последние выпуски» у подкаста.
+    // Описание — в list-desc.
+    in property <[string]> list-tabs;
+    in-out property <int> list-tab;
+    in property <[AboutLine]> list-about;
+    in property <bool> list-podcast;
 
     // Коллекция
     in property <bool> coll-loading: true;
@@ -489,6 +515,7 @@ export global App {
     in property <bool> ar-pinned;
     in property <[TrackItem]> ar-popular;
     in property <int> ar-current: -1;
+    in property <bool> ar-source;
     in property <string> ar-familiar;
     in property <image> ar-familiar-cover;
     in property <[CardItem]> ar-studio;
@@ -592,6 +619,9 @@ export global App {
     callback track-about-link(int);
 
     in property <bool> nav-collapsed;
+    in property <bool> hide-nav-trends;
+    in property <bool> hide-nav-concerts;
+    in property <bool> hide-nav-nonmusic;
     callback toggle-navbar();
 
     // Меню профиля и настройки.
@@ -721,6 +751,7 @@ export global App {
         }
     }
 
+    callback play-header();
     callback play-list(int);
     callback like-track(int);
     callback filter-changed(string);

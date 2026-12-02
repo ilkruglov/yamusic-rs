@@ -109,7 +109,7 @@ export component ArtistPage inherits Rectangle {
             y: 222px;
             height: 40px;
             spacing: 12px;
-            PillAction { primary: true; icon: Icons.play-small; text: T.t("Слушать"); clicked => { App.artist-play(); } }
+            PillAction { primary: true; icon: App.ar-source && App.playing ? Icons.pause-small : Icons.play-small; text: T.t("Слушать"); clicked => { App.artist-play(); } }
             PillAction { icon: Icons.trailer-small; text: T.t("Трейлер"); clicked => { App.artist-trailer(); } }
             PillAction { icon: App.ar-liked ? Icons.liked-small : Icons.like-small; clicked => { App.artist-like(); } }
             PillAction { icon: App.ar-pinned ? Icons.pin-filled-small : Icons.pin-small; clicked => { App.artist-pin(); } }

@@ -337,11 +337,15 @@ export component AppWindow inherits Window {
         y: 0;
         width: parent.width - self.x - 4 * 46px;
         height: new-vibe && !App.fullscreen ? 20px : top;
-        pointer-event(e) => {
-            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+        // Системное перетаскивание забирает отпускание кнопки, поэтому начинается только после сдвига.
+        property <bool> dragging;
+        moved => {
+            if self.pressed && !dragging && (abs(self.mouse-x - self.pressed-x) >= 4px || abs(self.mouse-y - self.pressed-y) >= 4px) {
+                dragging = true;
                 App.drag-window();
             }
         }
+        changed pressed => { if !self.pressed { dragging = false; } }
         double-clicked => { App.toggle-maximize(); }
     }
 
@@ -526,7 +530,8 @@ export component AppWindow inherits Window {
                 : Theme.controls-color-secondary-default-enabled;
             opacity: App.update-busy ? 0.6 : 1;
             update-label := Text {
-                text: App.update-busy ? T.t("Загрузка…") : T.t("Обновить");
+                text: App.update-busy ? T.t("Загрузка…") : App.update-can-install && !App.update-notify-only
+                    ? T.t("Обновить") : T.t("Открыть страницу релизов");
                 color: Theme.controls-color-secondary-on-default-enabled;
                 font-size: Theme.font-size-label-m;
                 font-weight: 500;

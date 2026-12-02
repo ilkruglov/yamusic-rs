@@ -192,6 +192,10 @@ pub struct Track {
     pub kind: String,
     /// Первый трек тома в альбоме из нескольких томов: номер диска для заголовка «Диск N».
     pub disk: Option<u32>,
+    /// День выхода выпуска (`pubDate`) по местному времени, как `new Date(pubDate)` в
+    /// `PodcastMeta` оригинала: дата под названием на странице подкаста.
+    #[cfg_attr(target_os = "android", allow(dead_code))]
+    pub pub_date: Option<chrono::NaiveDate>,
 }
 
 /// `trackParameters` из ответа API.
@@ -256,7 +260,8 @@ pub struct Album {
     pub id: String,
     pub title: String,
     pub artists: String,
-    pub year: Option<u64>,
+    /// `u32`, как у трека: место под `about` без роста `net::Data` (clippy `large_enum_variant`).
+    pub year: Option<u32>,
     pub kind: String,
     pub cover: Option<String>,
     pub likes: u64,
@@ -264,6 +269,25 @@ pub struct Album {
     pub label_id: Option<NonZeroU64>,
     pub artist_cover: Option<String>,
     pub artist_list: Vec<Named>,
+    /// Вкладка «О подкасте» / «О книге»; у музыки `None`. В коробке, чтобы альбомы в поиске и
+    /// коллекции не росли из-за полей немногих альбомов.
+    #[cfg_attr(target_os = "android", allow(dead_code))]
+    pub about: Option<Box<AlbumAbout>>,
+}
+
+/// Что показывает вкладка «О …» подкаста, книги и сказки (`NonMusicContent` оригинала,
+/// `8390-…js`, модуль 98390): описание и строки сведений.
+#[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(target_os = "android", allow(dead_code))]
+pub struct AlbumAbout {
+    /// `description` текстом: в ответе бывают сущности и `<br>`.
+    pub description: String,
+    /// `contentWarning: explicit` — «Возрастное ограничение: 18+».
+    pub explicit: bool,
+    /// `durationSec` (у книг) — «Продолжительность».
+    pub duration_sec: u64,
+    /// Все `labels`: id (у кого есть — ссылка на страницу лейбла) и название.
+    pub labels: Vec<(Option<NonZeroU64>, String)>,
 }
 
 #[derive(Clone, Debug)]
@@ -636,7 +660,16 @@ pub(crate) fn parse_track(v: &Value) -> Option<Track> {
         mood: mood_of(v),
         kind: str_of(v, "type"),
         disk: None,
+        pub_date: v.get("pubDate").and_then(Value::as_str).and_then(local_day),
     })
+}
+
+/// День по местному времени из даты ISO 8601 с поясом; без времени — как есть.
+fn local_day(iso: &str) -> Option<chrono::NaiveDate> {
+    match chrono::DateTime::parse_from_rfc3339(iso) {
+        Ok(t) => Some(t.with_timezone(&chrono::Local).date_naive()),
+        Err(_) => chrono::NaiveDate::parse_from_str(iso.get(..10)?, "%Y-%m-%d").ok(),
+    }
 }
 
 /// Треки всех томов альбома одним списком. Как `makeFlatVolumeItems` оригинала: заголовок
@@ -691,6 +724,7 @@ pub(crate) fn parse_album(v: &Value) -> Option<Album> {
         year: v
             .get("year")
             .and_then(|y| y.as_u64())
+            .and_then(|y| u32::try_from(y).ok())
             .or_else(|| v.get("releaseDate").and_then(|d| d.as_str()).and_then(|d| d.get(..4)).and_then(|y| y.parse().ok())),
         kind: s(v.get("type")).or_else(|| s(v.get("albumType"))).unwrap_or_default(),
         cover: v
@@ -700,15 +734,33 @@ pub(crate) fn parse_album(v: &Value) -> Option<Album> {
             .map(String::from),
         likes: v.get("likesCount").and_then(|c| c.as_u64()).unwrap_or(0),
         label: v.pointer("/labels/0/name").and_then(|l| l.as_str()).unwrap_or("").to_string(),
-        label_id: v.pointer("/labels/0/id").and_then(|id| {
-            if let Some(id) = id.as_str() {
-                id.parse().ok()
-            } else {
-                id.as_u64().and_then(NonZeroU64::new)
-            }
-        }),
+        label_id: v.pointer("/labels/0/id").and_then(label_id),
         artist_cover: v.pointer("/artists/0/cover/uri").and_then(|u| u.as_str()).map(String::from),
+        about: matches!(str_of(v, "type").as_str(), "podcast" | "audiobook" | "fairy-tale").then(|| {
+            Box::new(AlbumAbout {
+                description: plain_text(&str_of(v, "description")),
+                explicit: str_of(v, "contentWarning") == "explicit",
+                duration_sec: v.get("durationSec").and_then(Value::as_u64).unwrap_or(0),
+                labels: v
+                    .get("labels")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|l| match l.as_str() {
+                        Some(name) => Some((None, name.to_string())),
+                        None => Some((l.get("id").and_then(label_id), l.get("name")?.as_str()?.to_string())),
+                    })
+                    .collect(),
+            })
+        }),
     })
+}
+
+fn label_id(id: &Value) -> Option<NonZeroU64> {
+    match id.as_str() {
+        Some(id) => id.parse().ok(),
+        None => id.as_u64().and_then(NonZeroU64::new),
+    }
 }
 
 pub(crate) fn parse_playlist(v: &Value) -> Option<Playlist> {
@@ -887,6 +939,7 @@ pub fn album_card(a: &Album) -> Card {
         round: false,
         explicit: false,
         target: format!("album:{}", a.id),
+        kind: a.kind.clone(),
     }
 }
 
@@ -900,6 +953,7 @@ pub fn playlist_card(p: &Playlist) -> Card {
         round: false,
         explicit: false,
         target: format!("playlist:{}:{}", p.uid, p.kind),
+        kind: String::new(),
     }
 }
 
@@ -913,6 +967,7 @@ pub fn artist_card(a: &Artist) -> Card {
         round: true,
         explicit: false,
         target: format!("artist:{}", a.id),
+        kind: String::new(),
     }
 }
 
@@ -934,6 +989,7 @@ fn release_card(v: &Value) -> Option<Card> {
         round: false,
         explicit: false,
         target: format!("album:{}", a.id),
+        kind: a.kind.clone(),
     })
 }
 
@@ -975,7 +1031,7 @@ fn parse_pin(v: &Value) -> Option<Pin> {
         "wave_item" => Pin {
             title: str_of(d, "title"),
             subtitle: str_of(d, "header"),
-            cover: cover("/backgroundImageUrl").or_else(|| cover("/agent/cover/uri")),
+            cover: cover("/agent/cover/uri").or_else(|| cover("/backgroundImageUrl")),
             round: true,
             target: format!("station:{}", str_of(d, "stationId")),
         },
@@ -1013,6 +1069,8 @@ pub struct Card {
     pub explicit: bool,
     /// album:ID, playlist:UID:KIND, artist:ID, tag:ID
     pub target: String,
+    /// Тип альбома (`podcast`, `audiobook`, …), у остальных карточек пусто.
+    pub kind: String,
 }
 
 pub fn parse_card(it: &Value) -> Option<Card> {
@@ -1031,6 +1089,7 @@ pub fn parse_card(it: &Value) -> Option<Card> {
                 round: false,
                 explicit: explicit(&v),
                 target: format!("album:{}", a.id),
+                kind: a.kind.clone(),
             }
         }
         "liked_playlist_item" | "playlist_item" => {
@@ -1045,6 +1104,7 @@ pub fn parse_card(it: &Value) -> Option<Card> {
                 round: false,
                 explicit: false,
                 target: format!("playlist:{}:{}", p.uid, p.kind),
+                kind: String::new(),
             }
         }
         "artist_item" => {
@@ -1058,6 +1118,7 @@ pub fn parse_card(it: &Value) -> Option<Card> {
                 round: true,
                 explicit: false,
                 target: format!("artist:{}", a.id),
+                kind: String::new(),
             }
         }
         "track_item" => {
@@ -1074,6 +1135,7 @@ pub fn parse_card(it: &Value) -> Option<Card> {
                     Some(a) => format!("album:{a}"),
                     None => format!("track:{}", t.id),
                 },
+                kind: String::new(),
             }
         }
         "mix_card_item" => Card {
@@ -1089,6 +1151,7 @@ pub fn parse_card(it: &Value) -> Option<Card> {
             round: false,
             explicit: false,
             target: d.pointer("/action/weblink").and_then(|w| w.as_str()).map(crate::landing::web_target).unwrap_or_default(),
+            kind: String::new(),
         },
         _ => return None,
     })
@@ -1271,6 +1334,16 @@ pub struct StreamUrl {
     pub url: String,
     pub format: String,
     again: Again,
+}
+
+impl StreamUrl {
+    pub(crate) fn expects_flac(&self) -> bool {
+        let codec = match &self.again {
+            Again::Variant(key) => &key.codec,
+            Again::File { codec, .. } => codec,
+        };
+        codec.eq_ignore_ascii_case("flac") || codec.eq_ignore_ascii_case("flac-mp4")
+    }
 }
 
 enum Again {
@@ -2620,6 +2693,23 @@ mod tests {
     }
 
     #[test]
+    fn podcast_about_and_dates() {
+        let a = parse_album(&json!({"id": 1, "title": "P", "type": "podcast", "description": "Раз&laquo;два&raquo;<br>три",
+            "contentWarning": "explicit", "labels": [{"id": 7, "name": "L"}, "Без id"]})).unwrap();
+        let about = a.about.unwrap();
+        assert_eq!(about.description, "Раз«два»\nтри");
+        assert!(about.explicit);
+        assert_eq!(about.labels, vec![(NonZeroU64::new(7), "L".to_string()), (None, "Без id".to_string())]);
+        assert!(parse_album(&json!({"id": 1, "title": "A", "type": "album"})).unwrap().about.is_none());
+        let day = |d: &str| parse_track(&json!({"id": 1, "title": "A", "pubDate": d})).unwrap().pub_date;
+        assert_eq!(day("2026-11-24"), chrono::NaiveDate::from_ymd_opt(2026, 11, 24));
+        // С поясом — день по местному времени, как `new Date(pubDate)` у оригинала.
+        let local = chrono::DateTime::parse_from_rfc3339("2026-11-24T12:00:00+00:00").unwrap().with_timezone(&chrono::Local).date_naive();
+        assert_eq!(day("2026-11-24T12:00:00+00:00"), Some(local));
+        assert_eq!(day("вчера"), None);
+    }
+
+    #[test]
     fn cutout_like_vibe_page() {
         let artist = json!({"id": 2, "name": "B", "cutoutCover": {"uri": "avatars.yandex.net/artist/%%"}});
         // Сначала фото релиза, иначе фото главного исполнителя; размер orig.
@@ -2630,6 +2720,44 @@ mod tests {
         // Без главного исполнителя фото нет.
         let none = parse_track(&json!({"id": 1, "title": "A", "cutoutCover": {"uri": "avatars.yandex.net/release/%%"}})).unwrap();
         assert_eq!(none.cutout_url(), None);
+    }
+
+    fn variants() -> Vec<Value> {
+        vec![
+            json!({"codec": "mp3", "bitrateInKbps": 320, "preview": true, "downloadInfoUrl": "https://storage.mds.yandex.net/preview"}),
+            json!({"codec": "mp3", "bitrateInKbps": 64, "preview": false, "downloadInfoUrl": "https://storage.mds.yandex.net/low"}),
+            json!({"codec": "mp3", "bitrateInKbps": 192, "preview": false, "downloadInfoUrl": "https://storage.mds.yandex.net/mid"}),
+            json!({"codec": "mp3", "bitrateInKbps": 320, "preview": false, "downloadInfoUrl": "https://storage.mds.yandex.net/high"}),
+        ]
+    }
+
+    #[test]
+    fn quality_picks_bitrate_and_resume_keeps_that_variant() {
+        let arr = variants();
+        assert_eq!(pick_variant(&arr, 0).unwrap()["downloadInfoUrl"], "https://storage.mds.yandex.net/high");
+        assert_eq!(pick_variant(&arr, 1).unwrap()["downloadInfoUrl"], "https://storage.mds.yandex.net/mid");
+        assert_eq!(pick_variant(&arr, 2).unwrap()["downloadInfoUrl"], "https://storage.mds.yandex.net/low");
+        let key = variant_key(pick_variant(&arr, 0).unwrap());
+        // Список пришёл в другом порядке, в настройках уже другое качество.
+        let later = [
+            json!({"codec": "mp3", "bitrateInKbps": 64, "preview": false, "downloadInfoUrl": "https://storage.mds.yandex.net/low-2"}),
+            json!({"codec": "mp3", "bitrateInKbps": 320, "preview": false, "downloadInfoUrl": "https://storage.mds.yandex.net/high-2"}),
+            json!({"codec": "aac", "bitrateInKbps": 320, "preview": false, "downloadInfoUrl": "https://storage.mds.yandex.net/aac"}),
+        ];
+        let again = find_variant(&later, &key).unwrap();
+        assert_eq!(again["bitrateInKbps"], 320);
+        assert_eq!(again["codec"], "mp3");
+        assert_eq!(pick_variant(&later, 2).unwrap()["downloadInfoUrl"], "https://storage.mds.yandex.net/low-2");
+        assert!(find_variant(&later[..1], &key).is_none());
+    }
+
+    #[test]
+    fn direct_mp3_keeps_host_path_and_ts() {
+        let xml = "<download-info><host>storage.mds.yandex.net</host><path>/x/y</path><ts>1700000000</ts><s>abc</s></download-info>";
+        let url = direct_mp3(xml).unwrap();
+        assert!(url.starts_with("https://storage.mds.yandex.net/get-mp3/"), "{url}");
+        assert!(url.ends_with("/1700000000/x/y"), "{url}");
+        assert_eq!(url, direct_mp3(xml).unwrap());
     }
 }
 

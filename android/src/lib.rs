@@ -488,6 +488,7 @@ fn sync(ui: &App, player: &Player, wave: &Rc<RefCell<Option<wave_gl::Wave>>>, qu
     let s = player.state();
     now::set_uid(&s.uid);
     now::track_changed(s.track.as_ref());
+    pages::source_changed(&s);
     let now = ui.global::<Now>();
     now.set_track_id(s.track.as_ref().map(|t| t.id.as_str()).unwrap_or("").into());
     now.set_playing(s.playing);
@@ -654,6 +655,7 @@ const OWN_ICONS: &[(&str, &str)] = &[
 /// Иконки Android и ближайшие к ним символы спрайта веб-версии.
 const WEB_ICONS: &[(&str, &str)] = &[
     ("ic_yandex_music_logo_ru", "musicLogoLeftRu"),
+    ("ic_lightning_16", "lightning_xxs"),
     ("ic_search_24", "search_xs"),
     ("ic_play_32", "play_m"),
     ("ic_pause_32", "pause_m"),
@@ -738,6 +740,7 @@ fn load_icons(mut icon: impl FnMut(&str) -> Option<slint::Image>) -> Icons {
         kids: icon("ui_kit_ic_kids_24"),
         podcast: icon("ic_podcast_24"),
         clip: icon("ic_clip_24"),
+        best: icon("ic_lightning_16"),
         playlist: icon("ic_playlist_24"),
         album: icon("ic_album_24"),
         profile: icon("ui_kit_ic_profile_24"),

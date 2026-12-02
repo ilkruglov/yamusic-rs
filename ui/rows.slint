@@ -23,10 +23,15 @@ export component TrackRow inherits TouchArea {
     // Откуда строка и её номер: по ним Rust находит трек для ссылок на альбом и исполнителя.
     in property <string> block;
     in property <int> index;
-    // Молния популярного трека встаёт перед сердцем и укорачивает название.
-    property <length> text-end: like.x - (item.best ? 40px : 0px);
+    // Показываем молнию только там, где её разрешила страница списка.
+    in property <bool> show-best;
+    property <bool> has-best-mark: root.show-best && item.best;
+    property <length> text-end: like.x - (root.has-best-mark ? 40px : 0px);
     // Свой плейлист: при наведении корзина левее лайка.
     in property <bool> removable;
+    // Выпуск на странице своего подкаста: название открывает карточку выпуска, как ссылка
+    // `/album/{id}/track/{id}` у `PodcastMeta` оригинала, а не ту же страницу.
+    in property <bool> open-card;
     callback play();
     callback like();
     callback remove();
@@ -100,7 +105,13 @@ export component TrackRow inherits TouchArea {
             title-ta := TouchArea {
                 enabled: root.block != "";
                 mouse-cursor: MouseCursor.pointer;
-                clicked => { App.row-open-album(root.block, root.index); }
+                clicked => {
+                    if root.open-card {
+                        App.row-open-track(root.block, root.index);
+                    } else {
+                        App.row-open-album(root.block, root.index);
+                    }
+                }
             }
         }
         if item.version != "": Text {
@@ -114,7 +125,18 @@ export component TrackRow inherits TouchArea {
         if item.explicit: ExplicitMark { y: -1px; }
         Rectangle { horizontal-stretch: 1; }
     }
-    if item.artist-names.length == 0 || root.block == "": Text {
+    // Дата выпуска (`PodcastMeta`): «Сегодня» и «Вчера» цветом `primary-default` (`soonDate`).
+    if item.date != "": Text {
+        x: 60px;
+        y: 30px;
+        width: text-end - self.x - 8px;
+        text: item.date;
+        overflow: elide;
+        font-size: Theme.font-size-label-m;
+        font-weight: 500;
+        color: item.soon ? Theme.controls-color-primary-default-enabled : Theme.controls-color-primary-text-enabled;
+    }
+    if item.date == "" && (item.artist-names.length == 0 || root.block == ""): Text {
         x: 60px;
         y: 30px;
         width: text-end - self.x - 8px;
@@ -124,7 +146,7 @@ export component TrackRow inherits TouchArea {
         font-weight: 500;
         color: Theme.controls-color-primary-text-enabled;
     }
-    if item.artist-names.length > 0 && root.block != "": ArtistLinks {
+    if item.date == "" && item.artist-names.length > 0 && root.block != "": ArtistLinks {
         x: 60px;
         y: 29px;
         height: 18px;
@@ -132,7 +154,7 @@ export component TrackRow inherits TouchArea {
         names: item.artist-names;
         clicked(i) => { App.row-open-artist(root.block, root.index, i); }
     }
-    if item.best: Best { x: like.x - 40px; y: 8px; }
+    if root.has-best-mark: Best { x: like.x - 40px; y: 8px; }
     like := Rectangle {
         x: parent.width - 111px;
         y: 8px;
@@ -283,6 +305,8 @@ export component ChartLine inherits Rectangle {
 // Строка трека альбома: номер вместо обложки, при наведении на его месте Play.
 export component AlbumTrackRow inherits Rectangle {
     in property <TrackItem> item;
+    in property <bool> show-best;
+    property <bool> has-best-mark: root.show-best && item.best;
     in property <bool> current;
     in property <string> pos;
     in property <string> block;
@@ -310,7 +334,7 @@ export component AlbumTrackRow inherits Rectangle {
     }
     HorizontalLayout {
         x: 44px;
-        width: parent.width - 44px - 136px - (item.best ? 40px : 0px);
+        width: parent.width - 44px - 136px - (root.has-best-mark ? 40px : 0px);
         height: 20px;
         spacing: 4px;
         Text {
@@ -345,7 +369,7 @@ export component AlbumTrackRow inherits Rectangle {
         if item.explicit: ExplicitMark { y: 1px; }
         Rectangle { horizontal-stretch: 1; }
     }
-    if item.best: Best { x: parent.width - 151px; }
+    if root.has-best-mark: Best { x: parent.width - 151px; }
     Rectangle {
         x: parent.width - 111px;
         width: 40px;

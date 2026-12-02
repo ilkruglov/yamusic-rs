@@ -27,7 +27,7 @@ export component PlaylistCardActions inherits Rectangle {
         icon: root.state.pinned ? Icons.pin-filled-small : Icons.pin-small;
         clicked => { App.playlist-card-action(PlaylistCardAction.pin, root.target, root.title, 0px, 0px); }
     }
-    CircleButton {
+    if root.state.trailer: CircleButton {
         x: 12px;
         y: parent.height - self.height - 68px;
         diameter: 36px;
@@ -53,6 +53,25 @@ export component PlaylistCardActions inherits Rectangle {
             App.playlist-card-action(PlaylistCardAction.menu, root.target, root.title,
                 self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height);
         }
+    }
+}
+
+// Кнопка игры поверх обложки, когда других действий у карточки нет.
+export component CardPlay inherits Rectangle {
+    in property <bool> round;
+    callback clicked;
+    border-radius: round ? self.height / 2 : Theme.radius-size-l;
+    background: #00000033;
+    Rectangle {
+        x: root.round ? (parent.width - 48px) / 2 : 12px;
+        y: parent.height - 48px - 12px;
+        width: 48px;
+        height: 48px;
+        border-radius: 24px;
+        background: play-ta.has-hover ? #ffffff3d : #ffffff29;
+        animate background { duration: App.motion ? 150ms : 0ms; }
+        Icon { source: Icons.play-filled; size: 48px; colorize: #e6e6e6; }
+        play-ta := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } }
     }
 }
 
@@ -106,20 +125,6 @@ export component CardTile inherits Rectangle {
         round: item.round;
         radius: Theme.radius-size-l;
         source: item.cover;
-        if ta.has-hover && item.playlist-target == "": Rectangle {
-            background: #00000033;
-            Rectangle {
-                x: item.round ? (parent.width - 48px) / 2 : 12px;
-                y: parent.height - 48px - 12px;
-                width: 48px;
-                height: 48px;
-                border-radius: 24px;
-                background: play-ta.has-hover ? #ffffff3d : #ffffff29;
-                animate background { duration: App.motion ? 150ms : 0ms; }
-                Icon { source: Icons.play-filled; size: 48px; colorize: #e6e6e6; }
-                play-ta := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } }
-            }
-        }
     }
     if !mix: HorizontalLayout {
         y: size + 8px;
@@ -183,11 +188,23 @@ export component CardTile inherits Rectangle {
     ta := TouchArea {
         mouse-cursor: MouseCursor.pointer;
         clicked => { root.clicked(); }
-        if ta.has-hover && !root.mix && root.item.playlist-target != "": PlaylistCardActions {
+        if ta.has-hover && !root.mix && !root.item.round && root.item.playlist-target != "": PlaylistCardActions {
             y: 0px;
             height: root.size;
             target: root.item.playlist-target;
             title: root.item.title;
+        }
+        if ta.has-hover && !root.mix && (root.item.round || root.item.playlist-target == ""): CardPlay {
+            y: 0px;
+            height: root.size;
+            round: root.item.round;
+            clicked => {
+                if root.item.playlist-target == "" {
+                    root.clicked();
+                } else {
+                    App.playlist-card-action(PlaylistCardAction.play, root.item.playlist-target, root.item.title, 0px, 0px);
+                }
+            }
         }
     }
 }
@@ -246,13 +263,15 @@ export component Shelf inherits Rectangle {
         height: card-h;
         property <length> shift: -root.first * (root.size + root.gap);
         animate shift { duration: App.motion ? 300ms : 0ms; easing: ease-out; }
-        for c[i] in root.items: CardTile {
+        // Первая карточка на виду, и во время прокрутки тоже.
+        property <int> from: clamp(floor(-shift / (root.size + root.gap)), 0, max(0, root.items.length - 1));
+        for k in min(root.items.length - row.from, root.fit + 2): CardTile {
+            property <int> i: row.from + k;
             x: row.shift + i * (root.size + root.gap);
             y: 0;
             size: root.size;
             mix: root.mix;
-            item: c;
-            visible: self.x + self.width > -1px && self.x < root.width + 1px;
+            item: root.items[i];
             clicked => { App.open-card(root.block, i); }
         }
     }

@@ -10,14 +10,26 @@ use std::rc::Rc;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
-/// Бюджет кэша и размер, до которого он ужимается после ухода со страницы.
+/// Бюджет кэша (не меньше полутора экранов обложек) и размер, до которого он ужимается после ухода со страницы.
 /// В лёгком режиме вдвое меньше: обложки чаще качаются заново, зато памяти меньше.
 const BUDGET: [usize; 2] = [16 << 20, 8 << 20];
 const TRIMMED: [usize; 2] = [10 << 20, 4 << 20];
 const WORKERS: usize = 4;
+/// Сколько запросов `Ask::Shown` ждёт в очереди: при быстрой прокрутке старые снимаются.
+const QUEUED: usize = 128;
 
-/// (адрес, размер, можно отменить при уходе со страницы)
-type Queue = Arc<(Mutex<Vec<(String, u32, bool)>>, Condvar)>;
+/// Когда запрос можно снять с очереди.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Ask {
+    Never,
+    /// При уходе со страницы.
+    Page,
+    /// И при прокрутке: строка спросит обложку снова, когда вернётся на экран.
+    Shown,
+}
+
+/// (адрес, размер, когда снимать)
+type Queue = Arc<(Mutex<Vec<(String, u32, Ask)>>, Condvar)>;
 type Waiter = Box<dyn FnOnce(&Image)>;
 
 struct Entry {
@@ -39,6 +51,8 @@ pub struct Images {
     inner: Rc<RefCell<Inner>>,
     queue: Queue,
     lite: Rc<Cell<bool>>,
+    /// Сколько байт занял бы весь экран обложек.
+    screen: Rc<Cell<usize>>,
 }
 
 thread_local! {
@@ -96,22 +110,37 @@ impl Images {
             let (http, queue) = (http.clone(), queue.clone());
             std::thread::Builder::new().name(format!("img{i}")).spawn(move || worker(http, queue)).expect("img thread");
         }
-        let images = Images { inner: Default::default(), queue, lite: Rc::new(Cell::new(lite)) };
+        let images = Images { inner: Default::default(), queue, lite: Rc::new(Cell::new(lite)), screen: Default::default() };
         CURRENT.with(|c| *c.borrow_mut() = Some(images.clone()));
         images
     }
 
+    /// Картинка, если она уже в кэше.
+    pub fn cached(&self, url: &str, px: u32) -> Option<Image> {
+        let mut inner = self.inner.borrow_mut();
+        inner.tick += 1;
+        let tick = inner.tick;
+        let e = inner.cache.get_mut(&format!("{url}#{px}"))?;
+        e.tick = tick;
+        Some(e.image.clone())
+    }
+
     /// `px` — сторона в физических пикселях. Колбэк вызывается сразу, если картинка уже в кэше.
     pub fn get(&self, url: &str, px: u32, f: impl FnOnce(&Image) + 'static) {
-        self.request(url, px, false, f)
+        self.request(url, px, Ask::Never, f)
     }
 
     /// То же, но запрос снимается `cancel_pending`, если до него не дошла очередь.
     pub fn get_cancellable(&self, url: &str, px: u32, f: impl FnOnce(&Image) + 'static) {
-        self.request(url, px, true, f)
+        self.request(url, px, Ask::Page, f)
     }
 
-    fn request(&self, url: &str, px: u32, cancellable: bool, f: impl FnOnce(&Image) + 'static) {
+    /// Обложка строки на экране: снимается и при быстрой прокрутке.
+    pub fn get_shown(&self, url: &str, px: u32, f: impl FnOnce(&Image) + 'static) {
+        self.request(url, px, Ask::Shown, f)
+    }
+
+    fn request(&self, url: &str, px: u32, ask: Ask, f: impl FnOnce(&Image) + 'static) {
         if url.trim_start_matches("https://").is_empty() {
             return;
         }
@@ -131,29 +160,49 @@ impl Images {
         let first = !inner.waiting.contains_key(url);
         inner.waiting.entry(url.to_string()).or_default().push(Box::new(f));
         drop(inner);
-        if first {
-            let (lock, cv) = &*self.queue;
-            lock.lock().unwrap().push((url.to_string(), px, cancellable));
-            cv.notify_one();
-        } else if !cancellable {
-            // Один URL может понадобиться и странице, и постоянной обложке плеера.
-            if let Some(job) = self.queue.0.lock().unwrap().iter_mut().find(|job| job.0 == url) {
-                job.2 = false;
+        let (lock, cv) = &*self.queue;
+        let mut q = lock.lock().unwrap();
+        if !first {
+            if let Some(e) = q.iter_mut().find(|e| e.0 == url) {
+                e.2 = e.2.min(ask);
             }
+            return;
         }
+        q.push((url.to_string(), px, ask));
+        let full = q.iter().filter(|e| e.2 == Ask::Shown).count() > QUEUED;
+        let old = if full { q.iter().position(|e| e.2 == Ask::Shown).map(|i| q.remove(i).0) } else { None };
+        drop(q);
+        cv.notify_one();
+        if let Some(old) = old {
+            self.forget(&old);
+        }
+    }
+
+    // Ожидающих бросаем, когда `inner` уже свободен: их Drop может вернуться сюда.
+    fn forget(&self, key: &str) {
+        let waiters = self.inner.borrow_mut().waiting.remove(key);
+        drop(waiters);
     }
 
     /// Убрать из очереди отменяемые запросы, которые ещё не начали качать (ушли со страницы).
     pub fn cancel_pending(&self) {
         let (lock, _) = &*self.queue;
         let mut q = lock.lock().unwrap();
-        let dropped: Vec<String> = q.iter().filter(|e| e.2).map(|e| e.0.clone()).collect();
-        q.retain(|e| !e.2);
+        let dropped: Vec<String> = q.iter().filter(|e| e.2 != Ask::Never).map(|e| e.0.clone()).collect();
+        q.retain(|e| e.2 == Ask::Never);
         drop(q);
-        let mut inner = self.inner.borrow_mut();
         for u in dropped {
-            inner.waiting.remove(&u);
+            self.forget(&u);
         }
+    }
+
+    fn budget(&self) -> usize {
+        BUDGET[self.lite.get() as usize].max(self.screen.get() * 3 / 2)
+    }
+
+    /// Размер окна в физических пикселях: по нему растёт бюджет, чтобы видимое не качалось заново.
+    pub fn set_screen(&self, width: u32, height: u32) {
+        self.screen.set(width as usize * height as usize * 4);
     }
 
     pub fn clear(&self) {
@@ -172,7 +221,7 @@ impl Images {
     pub fn set_lite(&self, lite: bool) {
         self.lite.set(lite);
         let mut inner = self.inner.borrow_mut();
-        Self::evict(&mut inner, BUDGET[lite as usize]);
+        Self::evict(&mut inner, self.budget());
     }
 
     fn evict(inner: &mut Inner, limit: usize) {
@@ -193,7 +242,7 @@ impl Images {
         let tick = inner.tick;
         inner.bytes += bytes;
         inner.cache.insert(url, Entry { image: image.clone(), bytes, tick });
-        Self::evict(&mut inner, BUDGET[self.lite.get() as usize]);
+        Self::evict(&mut inner, self.budget());
         drop(inner);
         for w in waiters {
             w(&image);

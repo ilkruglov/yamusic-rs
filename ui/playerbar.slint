@@ -1,7 +1,7 @@
 // Нижний плеер.
 
 import { Theme } from "theme.slint";
-import { Icons, Icon, BarButton, Cover, ArtistLinks, ExplicitMark } from "widgets.slint";
+import { Icons, Icon, BarButton, Cover, ArtistLinks, ExplicitMark, FadeOnKey } from "widgets.slint";
 import { App, T } from "state.slint";
 import { VolumePopup } from "popups.slint";
 
@@ -175,7 +175,7 @@ export component PlayerBar inherits Rectangle {
             BarPlayButton { x: c - 32px; y: 20px; }
             TransportButton { x: c + 12px; y: 18px; width: 44px; height: 44px; icon: Icons.next-small; icon-size: 20px; tip: T.t("Следующая песня"); enabled: on; clicked => { App.next(); } }
             TransportButton { x: c + 72px; y: 24px; icon: App.repeat == 2 ? Icons.repeat-one : Icons.repeat; tip: App.repeat == 2 ? T.t("Повтор трека") : T.t("Повтор"); enabled: on; active: App.repeat > 0; ink-hover: self.ink; clicked => { App.cycle-repeat(); } }
-            BarButton { x: c + 120px; y: 18px; width: 44px; height: 44px; icon: App.liked ? Icons.liked : Icons.like; tip: T.t("Нравится"); enabled: on; clicked => { App.like(); } }
+            BarButton { x: c + 120px; y: 18px; width: 44px; height: 44px; icon: App.liked ? Icons.liked : Icons.like; tip: T.t("Нравится"); animate-like: true; enabled: on; clicked => { App.like(); } }
 
             // По высоте кнопок справа (y 24, 32 px), чтобы надпись стояла на их середине.
             if on && App.track-format != "": Text {
@@ -265,6 +265,11 @@ export component PlayerBar inherits Rectangle {
 // двойной клик возвращает обычное окно.
 export component MiniPlayer inherits Rectangle {
     property <bool> on: App.has-track;
+    property <float> seek-fraction: max(0, min(1, seek.mouse-x / seek.width));
+    property <bool> seeking;
+    property <float> shown: seeking ? seek-fraction : App.duration > 0 ? App.position / App.duration : 0;
+    meta-fade := FadeOnKey { width: 0px; height: 0px; key: App.title + "\n" + App.artists; }
+    cover-fade := FadeOnKey { width: 0px; height: 0px; key: meta-fade.key; duration: 1s; }
     background: on ? App.tint : Theme.background-color-primary-enabled-player;
     animate background { duration: App.motion ? Theme.duration-transition : 0ms; }
 
@@ -283,9 +288,9 @@ export component MiniPlayer inherits Rectangle {
 
         if on: Rectangle {
             x: 0;
-            y: parent.height - 2px;
-            width: App.duration > 0 ? parent.width * App.position / App.duration : 0;
-            height: 2px;
+            y: parent.height - self.height;
+            width: parent.width * root.shown;
+            height: seek.has-hover || root.seeking ? 4px : 2px;
             background: Theme.controls-color-primary-default-enabled;
         }
         if on: Cover {
@@ -296,6 +301,7 @@ export component MiniPlayer inherits Rectangle {
             radius: Theme.radius-size-s;
             background: #ffffff14;
             source: App.cover;
+            alpha: cover-fade.k;
         }
         VerticalLayout {
             x: on ? 88px : 16px;
@@ -304,6 +310,7 @@ export component MiniPlayer inherits Rectangle {
             spacing: 2px;
             Text {
                 text: on ? App.title : App.app-name;
+                opacity: meta-fade.k;
                 overflow: elide;
                 font-size: Theme.font-size-label-m;
                 font-weight: 500;
@@ -311,13 +318,14 @@ export component MiniPlayer inherits Rectangle {
             }
             if on: Text {
                 text: App.artists;
+                opacity: meta-fade.k;
                 overflow: elide;
                 font-size: Theme.font-size-label-m;
                 color: #ffffff80;
             }
         }
 
-        BarButton { x: parent.width - 180px; y: 26px; width: 36px; height: 36px; icon: App.liked ? Icons.liked : Icons.like; tip: T.t("Нравится"); icon-size: 20px; enabled: on; clicked => { App.like(); } }
+        BarButton { x: parent.width - 180px; y: 26px; width: 36px; height: 36px; icon: App.liked ? Icons.liked : Icons.like; tip: T.t("Нравится"); animate-like: true; icon-size: 20px; enabled: on; clicked => { App.like(); } }
         TransportButton { x: parent.width - 136px; y: 28px; icon: Icons.prev-small; icon-size: 20px; enabled: on && App.can-prev; clicked => { App.prev(); } }
         BarPlayButton { x: parent.width - 96px; y: 24px; enabled: on; }
         TransportButton { x: parent.width - 48px; y: 28px; icon: Icons.next-small; icon-size: 20px; enabled: on; clicked => { App.next(); } }
@@ -366,5 +374,24 @@ export component MiniPlayer inherits Rectangle {
         }
         if ta.has-hover: BarButton { x: parent.width - 52px; y: 2px; width: 24px; height: 24px; icon: Icons.fullscreen; icon-size: 16px; clicked => { App.toggle-mini(); } }
         if ta.has-hover: BarButton { x: parent.width - 28px; y: 2px; width: 24px; height: 24px; icon: Icons.close-xs; icon-size: 16px; clicked => { App.close(); } }
+
+        seek := TouchArea {
+            x: 0;
+            y: parent.height - self.height;
+            width: parent.width;
+            height: 10px;
+            enabled: root.on && !App.loading && App.duration > 0;
+            mouse-cursor: MouseCursor.pointer;
+            pointer-event(e) => {
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                    root.seeking = true;
+                }
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.up && root.seeking {
+                    App.seek(root.seek-fraction * App.duration);
+                    root.seeking = false;
+                }
+                if e.kind == PointerEventKind.cancel { root.seeking = false; }
+            }
+        }
     }
 }

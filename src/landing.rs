@@ -62,6 +62,8 @@ pub struct LCard {
     pub trend: i32,
     /// album:ID, playlist:UID:KIND, artist:ID, tag:ID, station:ID, url:…, likes, history
     pub target: String,
+    /// Тип альбома (`podcast`, `audiobook`, …), у остальных карточек пусто.
+    pub kind: String,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -204,6 +206,7 @@ fn album_lcard(v: &Value) -> Option<LCard> {
         covers: a.cover.iter().cloned().collect(),
         explicit,
         target: format!("album:{}", a.id),
+        kind: a.kind.clone(),
         ..Default::default()
     })
 }
@@ -457,7 +460,7 @@ pub fn parse_block(kind: &str, v: &Value) -> LBlock {
                 });
             }
         }
-        "CHART_ALBUMS" => {
+        "CHART_ALBUMS" | "PODCASTS_CHART_ALBUMS" => {
             for it in items("items") {
                 let d = it.get("data").unwrap_or(&it);
                 let Some(al) = merged(d, "album") else { continue };
@@ -506,6 +509,8 @@ pub fn parse_block(kind: &str, v: &Value) -> LBlock {
                 });
             }
         }
+        // Сервер присылает всю категорию, больше десяти тысяч подкастов; целиком её показывает «Смотреть всё».
+        "NON_MUSIC_CATEGORY" => b.cards = items("items").iter().take(100).filter_map(item_card).collect(),
         _ => {
             b.cards = items("items").iter().filter_map(item_card).collect();
         }
