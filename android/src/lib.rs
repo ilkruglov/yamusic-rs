@@ -617,7 +617,8 @@ fn set_icons(ui: &App, icons: Icons) {
 /// Те же файлы, что берёт десктоп без оригинала. Шрифта YS Display в веб-версии нет.
 fn load_web_assets(ui: &App) {
     let mut src = crate::assets::Source::open();
-    crate::assets::register_fonts(&mut src);
+    let fonts = crate::assets::load_fonts(&mut src);
+    crate::assets::register_fonts(fonts);
     ui.global::<T>().set_display_font("YS Text".into());
     let Some(sprite) = crate::assets::Sprite::load(&mut src) else {
         log("спрайт иконок music.yandex.ru не скачался");
