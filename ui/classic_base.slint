@@ -1,0 +1,433 @@
+// Общее для страниц классического интерфейса: размеры, цвета и кнопки из разметки 4.54.
+
+import { Theme } from "theme.slint";
+import { Icon, Label } from "widgets.slint";
+import { App } from "state.slint";
+
+export global Classic {
+    // Раздел «Моей музыки» на странице коллекции: albums или playlists.
+    in-out property <string> section: "albums";
+
+    out property <bool> dark: Theme.dark;
+    out property <string> font: "Segoe UI";
+    out property <color> page-bg: dark ? #181818 : #ffffff;
+    out property <color> fg: dark ? #ffffff : #222222;
+    out property <color> sub: dark ? #ffffff99 : #777777;
+    out property <color> separator: dark ? #ffffff4c : #e5e5e5;
+    // У оригинала панель — акрил с оттенком SideBarBackgroundColor; без размытия берём цвет, как он выглядит поверх окна.
+    out property <color> pane-bg: dark ? #1a1a1a : #eef0f1;
+    out property <color> pane-fg: dark ? #ffffffcd : #222222;
+    out property <color> pane-sub: #777777;
+    out property <color> pane-hover: dark ? #333333 : #77777714;
+    out property <color> player-bg: dark ? #222222 : #f2f2f2;
+    out property <color> player-fg: dark ? #ffffff : #222222;
+    out property <color> rail: dark ? #ffffff14 : #00000014;
+    out property <color> gray: #888888;
+    out property <color> row-hover: dark ? #2b2b2b : #eeeeee82;
+    out property <color> row-current: dark ? #313131cc : #eeeeee99;
+    out property <color> header-fg: dark ? #999999 : #a9a9a9;
+    out property <color> button-hover: dark ? #ffffff14 : #eeeeee;
+    out property <color> toggle-on: dark ? #ffffff12 : #4b4b4b22;
+    out property <color> placeholder: dark ? #323232 : #e5e5e5;
+    out property <color> accent: #ffcc00;
+    out property <color> liked: #ff3333;
+    out property <color> accent-button: #ffdb4d;
+    out property <color> accent-hover: #ffd633;
+    out property <color> indicator: #0078d7;
+    out property <color> button-fg: dark ? #ffffffcd : #222222;
+    out property <color> button-press: dark ? #ffffff0f : #0000000f;
+    out property <color> command-hover: dark ? #ffffff0a : #0000000a;
+    out property <color> round-border: dark ? #e5e5e533 : #e5e5e5;
+    out property <color> round-border-hover: dark ? #e5e5e582 : #c4c4c4;
+    // PopupsBackgroundColor: меню и всплывающие окна.
+    out property <color> popup-bg: dark ? #212121 : #f2f2f2;
+    out property <color> popup-border: dark ? #00000066 : #00000021;
+    out property <color> popup-hover: dark ? #ffffff1a : #00000014;
+
+    out property <length> pane-wide: 252px;
+    out property <length> pane-compact: 48px;
+    out property <length> player-h: 58px;
+    // Строка заголовка 32 (без системной рамки) и строка поиска 48.
+    out property <length> hdr: !App.system-frame || App.mini ? 32px : 0px;
+    out property <length> top: hdr + 48px;
+    out property <length> page-pad: 32px;
+    public pure function page-w(width: length) -> length {
+        return min(1280px, width - 2 * page-pad);
+    }
+
+    // «Треки» из меню: «Мне нравится» без шапки плейлиста.
+    in-out property <bool> tracks-page;
+    in-out property <bool> queue-open;
+    in-out property <bool> profile-open;
+    in-out property <bool> volume-open;
+    in-out property <bool> combo-open;
+    in-out property <length> combo-x;
+    in-out property <length> combo-y;
+    in-out property <length> combo-w;
+    in-out property <[string]> combo-options;
+    in-out property <int> combo-selected;
+    in-out property <string> combo-id;
+    // Страницы поверх текущей: очередь, профиль, горячие клавиши.
+    out property <bool> page-open: queue-open || profile-open || (App.classic && App.shortcuts-open);
+    public function close-pages() {
+        queue-open = false;
+        profile-open = false;
+        combo-open = false;
+        App.shortcuts-open = false;
+    }
+}
+
+// Тонкие значки классического интерфейса, свои.
+export global CIcons {
+    out property <image> addfolder: @image-url("../icons/classic/addfolder.svg");
+    out property <image> albums: @image-url("../icons/classic/albums.svg");
+    out property <image> artists: @image-url("../icons/classic/artists.svg");
+    out property <image> back: @image-url("../icons/classic/back.svg");
+    out property <image> books: @image-url("../icons/classic/books.svg");
+    out property <image> check: @image-url("../icons/classic/check.svg");
+    out property <image> clock: @image-url("../icons/classic/clock.svg");
+    out property <image> close: @image-url("../icons/classic/close.svg");
+    out property <image> code: @image-url("../icons/classic/code.svg");
+    out property <image> delete: @image-url("../icons/classic/delete.svg");
+    out property <image> dislike: @image-url("../icons/classic/dislike.svg");
+    out property <image> disliked: @image-url("../icons/classic/disliked.svg");
+    out property <image> down: @image-url("../icons/classic/down.svg");
+    out property <image> download: @image-url("../icons/classic/download.svg");
+    out property <image> edit: @image-url("../icons/classic/edit.svg");
+    out property <image> equalizer: @image-url("../icons/classic/equalizer.svg");
+    out property <image> files: @image-url("../icons/classic/files.svg");
+    out property <image> flag: @image-url("../icons/classic/flag.svg");
+    out property <image> fullscreen: @image-url("../icons/classic/fullscreen.svg");
+    out property <image> info: @image-url("../icons/classic/info.svg");
+    out property <image> last: @image-url("../icons/classic/last.svg");
+    out property <image> left: @image-url("../icons/classic/left.svg");
+    out property <image> like: @image-url("../icons/classic/like.svg");
+    out property <image> liked: @image-url("../icons/classic/liked.svg");
+    out property <image> link: @image-url("../icons/classic/link.svg");
+    out property <image> lyrics: @image-url("../icons/classic/lyrics.svg");
+    out property <image> main: @image-url("../icons/classic/main.svg");
+    out property <image> mini: @image-url("../icons/classic/mini.svg");
+    out property <image> more: @image-url("../icons/classic/more.svg");
+    out property <image> next: @image-url("../icons/classic/next.svg");
+    out property <image> next-up: @image-url("../icons/classic/next-up.svg");
+    out property <image> pause: @image-url("../icons/classic/pause.svg");
+    out property <image> pause18: @image-url("../icons/classic/pause18.svg");
+    out property <image> pin: @image-url("../icons/classic/pin.svg");
+    out property <image> play: @image-url("../icons/classic/play.svg");
+    out property <image> play18: @image-url("../icons/classic/play18.svg");
+    out property <image> playlists: @image-url("../icons/classic/playlists.svg");
+    out property <image> plus: @image-url("../icons/classic/plus.svg");
+    out property <image> prev: @image-url("../icons/classic/prev.svg");
+    out property <image> queue: @image-url("../icons/classic/queue.svg");
+    out property <image> radio: @image-url("../icons/classic/radio.svg");
+    out property <image> refresh: @image-url("../icons/classic/refresh.svg");
+    out property <image> repeat: @image-url("../icons/classic/repeat.svg");
+    out property <image> repeat1: @image-url("../icons/classic/repeat1.svg");
+    out property <image> right: @image-url("../icons/classic/right.svg");
+    out property <image> search: @image-url("../icons/classic/search.svg");
+    out property <image> settings: @image-url("../icons/classic/settings.svg");
+    out property <image> share: @image-url("../icons/classic/share.svg");
+    out property <image> shuffle: @image-url("../icons/classic/shuffle.svg");
+    out property <image> sort: @image-url("../icons/classic/sort.svg");
+    out property <image> tracks: @image-url("../icons/classic/tracks.svg");
+    out property <image> tune: @image-url("../icons/classic/tune.svg");
+    out property <image> volume0: @image-url("../icons/classic/volume0.svg");
+    out property <image> volume1: @image-url("../icons/classic/volume1.svg");
+    out property <image> volume2: @image-url("../icons/classic/volume2.svg");
+    out property <image> volume3: @image-url("../icons/classic/volume3.svg");
+    // Значок пункта меню по его id.
+    public pure function menu(id: string) -> image {
+        return id == "like" || id == "list-like" || id == "artist-like" ? like
+            : id == "list-shuffle" || id == "chart-shuffle" ? shuffle
+            : id == "list-delete" || id == "unlike" || id == "remove" ? delete
+            : id == "download" || id == "list-download" || id == "list-download-stop" ? download
+            : id == "vibe" || id == "list-vibe" || id == "artist-vibe" || id == "chart-vibe" ? radio
+            : id == "playlist" || id == "list-playlist" || id == "chart-playlist" ? plus
+            : id == "album" ? albums
+            : id == "podcast" ? books
+            : id == "artist" || id == "artists" ? artists
+            : id == "lyrics" ? lyrics
+            : id == "share" || id == "list-share" || id == "artist-share" || id == "chart-share" ? share
+            : id == "dislike" || id == "artist-dislike" ? dislike
+            : id == "list-rename" || id == "list-describe" || id == "list-cover" ? edit
+            : id == "list-next" ? next-up
+            : id == "list-last" ? last : pin;
+    }
+    public pure function volume(v: float) -> image {
+        return v <= 0 ? volume0 : v < 0.34 ? volume1 : v < 0.67 ? volume2 : volume3;
+    }
+}
+
+// Выделяемый текст классики со шрифтом Segoe UI.
+export component ClassicLabel inherits Label {
+    font-family: Classic.font;
+}
+
+// ComboBox Windows 10: список открывается в верхнем слое окна (ClassicComboPopup).
+export component Combo inherits Rectangle {
+    in property <string> id;
+    in property <[string]> options;
+    in property <int> selected;
+    height: 32px;
+    border-width: 1px;
+    border-color: Classic.fg.with-alpha(ta.has-hover ? 0.8 : 0.4);
+    ClassicLabel {
+        x: 12px;
+        width: parent.width - 44px;
+        text: root.options[root.selected];
+        overflow: elide;
+        font-family: Classic.font;
+        font-size: 14px;
+        color: Classic.fg;
+    }
+    Icon { x: parent.width - 24px; size: 12px; source: CIcons.down; colorize: Classic.fg; }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            if Classic.combo-open && Classic.combo-id == root.id {
+                Classic.combo-open = false;
+            } else {
+                Classic.combo-id = root.id;
+                Classic.combo-options = root.options;
+                Classic.combo-selected = root.selected;
+                Classic.combo-x = root.absolute-position.x;
+                Classic.combo-y = root.absolute-position.y + root.height;
+                Classic.combo-w = root.width;
+                Classic.combo-open = true;
+            }
+        }
+    }
+}
+
+export component ClassicComboPopup inherits Rectangle {
+    property <[string]> langs: ["ru", "en", "uz", "kk"];
+    property <length> list-h: min(Classic.combo-options.length * 36px, 288px) + 2px;
+    property <length> py: Classic.combo-y + list-h > root.height - 8px ? max(8px, Classic.combo-y - 32px - list-h) : Classic.combo-y;
+    TouchArea {
+        clicked => { Classic.combo-open = false; }
+        scroll-event(e) => {
+            Classic.combo-open = false;
+            accept
+        }
+    }
+    Rectangle {
+        x: max(4px, min(Classic.combo-x, root.width - Classic.combo-w - 4px));
+        y: root.py;
+        width: Classic.combo-w;
+        height: root.list-h;
+        background: Classic.popup-bg;
+        border-width: 1px;
+        border-color: Classic.popup-border;
+        drop-shadow-blur: 12px;
+        drop-shadow-offset-y: 4px;
+        drop-shadow-color: #00000040;
+        TouchArea { }
+        Flickable {
+            mouse-drag-pan-enabled: false;
+            x: 1px;
+            y: 1px;
+            width: parent.width - 2px;
+            height: parent.height - 2px;
+            content-height: Classic.combo-options.length * 36px;
+            for o[i] in Classic.combo-options: Rectangle {
+                y: i * 36px;
+                height: 36px;
+                background: row-ta.has-hover ? Classic.popup-hover : i == Classic.combo-selected ? Classic.indicator.with-alpha(0.6) : transparent;
+                ClassicLabel {
+                    x: 12px;
+                    width: parent.width - 24px;
+                    text: o;
+                    overflow: elide;
+                    vertical-alignment: center;
+                    font-family: Classic.font;
+                    font-size: 14px;
+                    color: Classic.fg;
+                }
+                row-ta := TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => {
+                        Classic.combo-open = false;
+                        if Classic.combo-id == "lang" {
+                            App.account-action("lang:" + root.langs[i]);
+                        } else if Classic.combo-id == "eq" {
+                            App.eq-select-preset(i);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Заголовок страницы ModernDesktopPageTitleStyle.
+// Название, которое не влезает, ужимается до 48 и только потом обрезается.
+export component PageTitle inherits ClassicLabel {
+    property <length> full: measure.preferred-width;
+    measure := ClassicLabel {
+        visible: false;
+        text: root.text;
+        font-family: Classic.font;
+        font-size: 58px;
+        font-weight: 700;
+    }
+    font-family: Classic.font;
+    font-size: full <= self.width || self.width <= 0 ? 58px : 48px;
+    font-weight: 700;
+    color: Classic.fg;
+    overflow: elide;
+}
+
+// Кнопка справа от заголовка и в строке трека (TrackActionsButtonStyle): круг 36, значок 24.
+export component CommandButton inherits Rectangle {
+    in property <image> icon;
+    in property <length> icon-size: 24px;
+    in property <bool> checked;
+    in property <color> ink: Classic.button-fg;
+    out property <bool> hovered: ta.has-hover;
+    callback clicked;
+    width: 36px;
+    height: 36px;
+    border-radius: 18px;
+    background: ta.pressed ? Classic.button-press : ta.has-hover || checked ? Classic.command-hover : transparent;
+    Icon { size: root.icon-size; source: root.icon; colorize: root.ink; }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Кнопка шапки: жёлтая (HeaderPlayButtonStyle) или обведённая (HeaderActionsButtonStyle).
+export component HeaderButton inherits Rectangle {
+    in property <bool> primary;
+    // На размытой обложке цвета одинаковы в обеих темах.
+    in property <bool> over;
+    in property <image> icon;
+    in property <length> icon-size: primary ? 16px : 24px;
+    // Значок в своей ячейке: треугольник крупнее неё, сердце и стрелка меньше.
+    property <length> drawn: primary ? 20px : text == "" ? 26px : 20px;
+    in property <color> icon-ink: ink;
+    in property <string> text;
+    in property <length> least: primary ? 120px : 40px;
+    callback clicked;
+    out property <color> ink: primary ? #000000 : over ? #ffffff : Classic.fg;
+    height: 40px;
+    width: max(least, text == "" ? 0px : icon-size + 4px + label.preferred-width + 28px);
+    border-radius: 20px;
+    border-width: primary ? 0 : 1px;
+    border-color: ta.has-hover ? (over ? #e5e5e5f6 : Classic.round-border-hover) : over ? #e5e5e533 : Classic.round-border;
+    background: primary ? (ta.pressed ? Classic.accent : ta.has-hover ? Classic.accent-hover : Classic.accent-button)
+        : ta.pressed ? #e5e5e533 : transparent;
+    HorizontalLayout {
+        alignment: center;
+        spacing: 4px;
+        padding-right: root.primary ? 2px : 0px;
+        Rectangle {
+            width: root.icon-size;
+            Icon {
+                size: root.drawn;
+                source: root.icon;
+                colorize: root.icon-ink;
+            }
+        }
+        if root.text != "": ClassicLabel {
+            text: root.text;
+            vertical-alignment: center;
+            font-family: Classic.font;
+            font-size: root.primary ? 15px : 13px;
+            color: root.ink;
+        }
+    }
+    label := Text {
+        visible: false;
+        text: root.text;
+        font-family: Classic.font;
+        font-size: root.primary ? 15px : 13px;
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Жёлтая точка 15 у играющего трека, сжимается до 0,6 за 0,3 с (NowPlayingIndicator).
+export component PlayingDot inherits Rectangle {
+    property <float> t: App.playing && App.motion ? mod(animation-tick() / 300ms, 2) : 0;
+    property <float> k: t < 1 ? t : 2 - t;
+    width: 15px * (1 - 0.4 * k);
+    height: self.width;
+    border-radius: self.width / 2;
+    background: Classic.accent;
+}
+
+// Жёлтый круг 30 с запуском или паузой поверх номера или обложки.
+export component PlayBadge inherits Rectangle {
+    in property <bool> pause;
+    width: 30px;
+    height: 30px;
+    border-radius: 15px;
+    background: Classic.accent-button;
+    Icon { size: 14px; source: root.pause ? CIcons.pause18 : CIcons.play18; colorize: #000000; }
+}
+
+// Кнопка плеера 50 со значком 24 (MiniPlayerButtonStyle, MiniPlayerToggleButtonStyle).
+export component PlayerButton inherits Rectangle {
+    in property <image> icon;
+    in property <length> size: 50px;
+    in property <length> icon-size: 24px;
+    in property <bool> enabled: true;
+    in property <bool> checked;
+    in property <color> ink: Classic.player-fg;
+    in property <color> plate: Classic.toggle-on;
+    in property <length> radius: 0px;
+    in property <string> tip;
+    property <bool> tip-hot: ta.has-hover && root.tip != "";
+    changed tip-hot => {
+        if self.tip-hot {
+            App.tip = root.tip;
+            App.tip-x = self.absolute-position.x + self.width / 2;
+            App.tip-y = self.absolute-position.y - 4px;
+            App.tip-above = true;
+        } else if App.tip == root.tip {
+            App.tip = "";
+        }
+    }
+    callback clicked;
+    callback scrolled(length);
+    width: size;
+    height: size;
+    border-radius: radius;
+    background: checked || (ta.has-hover && enabled) ? root.plate : transparent;
+    Icon {
+        size: root.icon-size;
+        source: root.icon;
+        colorize: root.ink.with-alpha(root.enabled ? (ta.has-hover && !root.checked ? 0.7 : 1) : 0.3);
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+        scroll-event(e) => {
+            root.scrolled(e.delta-y);
+            accept
+        }
+    }
+}
+
+// Обложка под размытием 50 и затемнением, как шапки и плеер оригинала.
+export component BlurredCover inherits Rectangle {
+    in property <image> source;
+    in property <color> shade: #222222bb;
+    background: #222222;
+    clip: true;
+    if root.source.width > 0: Image {
+        property <length> side: max(root.width, root.height);
+        x: (root.width - side) / 2;
+        y: 0;
+        width: side;
+        height: side;
+        source: App.blurred(root.source);
+        image-fit: fill;
+        image-rendering: smooth;
+    }
+    Rectangle { background: root.shade; }
+}

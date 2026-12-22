@@ -1,8 +1,9 @@
 // Строки: трек, заголовок блока, вкладка, позиция чарта.
 
 import { Theme } from "theme.slint";
-import { Icons, Icon, Cover, ArtistLinks, ExplicitMark } from "widgets.slint";
-import { App, TrackItem, ChartRow } from "state.slint";
+import { Icons, Icon, Cover, ArtistLinks, ExplicitMark, Label } from "widgets.slint";
+import { App } from "state.slint";
+import { TrackItem, ChartRow } from "models.slint";
 
 // Строка трека: обложка 40, название и исполнитель 14/500, лайк 40 и длительность справа.
 // По краям отступ 8px внутри подсветки, как padding-inline у CommonTrack оригинала.
@@ -17,6 +18,39 @@ component Best inherits Rectangle {
     }
 }
 
+// Значок статуса скачивания в строке: зелёная иконка (1) или кольцо загрузки (2).
+component DownloadMark inherits Rectangle {
+    in property <int> state;
+    width: 40px;
+    height: 40px;
+    if state == 1: Icon {
+        source: Icons.downloaded-small;
+        size: 20px;
+        colorize: Theme.message-color-successful-text-enabled;
+    }
+    if state == 2: Rectangle {
+        width: 18px;
+        height: 18px;
+        property <angle> a: App.motion ? mod(animation-tick() / 1000ms, 1) * 360deg : 0deg;
+        Rectangle {
+            border-radius: 9px;
+            border-width: 1.5px;
+            border-color: Theme.controls-color-primary-text-enabled.transparentize(0.65);
+        }
+        Path {
+            width: 18px;
+            height: 18px;
+            viewbox-width: 18;
+            viewbox-height: 18;
+            stroke: Theme.controls-color-primary-default-enabled;
+            stroke-width: 1.5px;
+            fill: transparent;
+            MoveTo { x: 9 + 7.5 * sin(a); y: 9 - 7.5 * cos(a); }
+            ArcTo { radius-x: 7.5; radius-y: 7.5; x: 9 + 7.5 * sin(a + 110deg); y: 9 - 7.5 * cos(a + 110deg); sweep: true; }
+        }
+    }
+}
+
 export component TrackRow inherits TouchArea {
     in property <TrackItem> item;
     in property <bool> current;
@@ -26,7 +60,8 @@ export component TrackRow inherits TouchArea {
     // Показываем молнию только там, где её разрешила страница списка.
     in property <bool> show-best;
     property <bool> has-best-mark: root.show-best && item.best;
-    property <length> text-end: like.x - (root.has-best-mark ? 40px : 0px);
+    property <bool> has-dl-mark: item.dl-state > 0;
+    property <length> text-end: like.x - (root.has-best-mark ? 40px : 0px) - (root.has-dl-mark ? 40px : 0px);
     // Свой плейлист: при наведении корзина левее лайка.
     in property <bool> removable;
     // Выпуск на странице своего подкаста: название открывает карточку выпуска, как ссылка
@@ -87,64 +122,65 @@ export component TrackRow inherits TouchArea {
         height: 16px;
         width: text-end - self.x - 8px;
         spacing: 4px;
-        Text {
+        // Название — ссылка на альбом трека, как в оригинале; при наведении подчёркнуто.
+        title := Label {
             text: item.title;
             overflow: elide;
             horizontal-stretch: 0;
             font-size: Theme.font-size-label-m;
             font-weight: 500;
             color: current ? Theme.controls-color-primary-text-hovered : Theme.controls-color-primary-text-enabled-variant;
-            if title-ta.has-hover: Rectangle {
+            clicked => {
+                if root.block == "" {
+                    root.play();
+                } else if root.open-card {
+                    App.row-open-track(root.block, root.index);
+                } else {
+                    App.row-open-album(root.block, root.index);
+                }
+            }
+            if title.has-hover && root.block != "": Rectangle {
                 x: 0;
                 y: (parent.height + parent.font-size) / 2 + 1px;
                 width: min(parent.width, parent.preferred-width);
                 height: 1px;
                 background: parent.color;
             }
-            // Название — ссылка на альбом трека, как в оригинале; при наведении подчёркнуто.
-            title-ta := TouchArea {
-                enabled: root.block != "";
-                mouse-cursor: MouseCursor.pointer;
-                clicked => {
-                    if root.open-card {
-                        App.row-open-track(root.block, root.index);
-                    } else {
-                        App.row-open-album(root.block, root.index);
-                    }
-                }
-            }
         }
-        if item.version != "": Text {
+        if item.version != "": Label {
             text: item.version;
             overflow: elide;
             horizontal-stretch: 0;
             font-size: Theme.font-size-label-m;
             font-weight: 500;
             color: Theme.controls-color-primary-text-enabled;
+            clicked => { root.play(); }
         }
         if item.explicit: ExplicitMark { y: -1px; }
         Rectangle { horizontal-stretch: 1; }
     }
     // Дата выпуска (`PodcastMeta`): «Сегодня» и «Вчера» цветом `primary-default` (`soonDate`).
-    if item.date != "": Text {
+    if item.date != "": Label {
         x: 60px;
         y: 30px;
-        width: text-end - self.x - 8px;
+        width: min(self.preferred-width, text-end - self.x - 8px);
         text: item.date;
         overflow: elide;
         font-size: Theme.font-size-label-m;
         font-weight: 500;
         color: item.soon ? Theme.controls-color-primary-default-enabled : Theme.controls-color-primary-text-enabled;
+        clicked => { root.play(); }
     }
-    if item.date == "" && (item.artist-names.length == 0 || root.block == ""): Text {
+    if item.date == "" && (item.artist-names.length == 0 || root.block == ""): Label {
         x: 60px;
         y: 30px;
-        width: text-end - self.x - 8px;
+        width: min(self.preferred-width, text-end - self.x - 8px);
         text: item.artists;
         overflow: elide;
         font-size: Theme.font-size-label-m;
         font-weight: 500;
         color: Theme.controls-color-primary-text-enabled;
+        clicked => { root.play(); }
     }
     if item.date == "" && item.artist-names.length > 0 && root.block != "": ArtistLinks {
         x: 60px;
@@ -155,6 +191,7 @@ export component TrackRow inherits TouchArea {
         clicked(i) => { App.row-open-artist(root.block, root.index, i); }
     }
     if root.has-best-mark: Best { x: like.x - 40px; y: 8px; }
+    if root.has-dl-mark && !(root.removable && root.hot): DownloadMark { x: like.x - (root.has-best-mark ? 80px : 40px); y: 8px; state: item.dl-state; }
     like := Rectangle {
         x: parent.width - 111px;
         y: 8px;
@@ -207,7 +244,7 @@ export component TrackRow inherits TouchArea {
             clicked => { App.row-menu(root.block, root.index, self.absolute-position.x + 20px, self.absolute-position.y + 40px); }
         }
     }
-    Text {
+    Label {
         visible: root.hover-progress < 1;
         x: parent.width - 28px - self.width / 2;
         y: 20px;
@@ -224,7 +261,7 @@ export component BlockHeader inherits Rectangle {
     callback clicked;
     height: 26px;
     width: title.preferred-width + 28px;
-    title := Text {
+    title := Label {
         x: 0;
         text: root.text;
         font-family: App.headline-font;
@@ -255,7 +292,7 @@ export component Tab inherits Rectangle {
     border-radius: self.height / 2;
     background: selected ? Theme.controls-color-secondary-default-enabled : ta.has-hover ? Theme.controls-color-secondary-default-disabled : transparent;
     animate background { duration: App.motion ? 150ms : 0ms; }
-    label := Text {
+    label := Label {
         text: root.text;
         font-size: Theme.font-size-label-m;
         font-weight: 700;
@@ -274,7 +311,7 @@ export component ChartLine inherits Rectangle {
     callback play();
     callback like();
     height: 56px;
-    Text {
+    Label {
         x: 0;
         y: 6px;
         width: 28px;
@@ -307,6 +344,7 @@ export component AlbumTrackRow inherits Rectangle {
     in property <TrackItem> item;
     in property <bool> show-best;
     property <bool> has-best-mark: root.show-best && item.best;
+    property <bool> has-dl-mark: item.dl-state > 0;
     in property <bool> current;
     in property <string> pos;
     in property <string> block;
@@ -315,7 +353,8 @@ export component AlbumTrackRow inherits Rectangle {
     callback like();
     height: 56px;
     border-radius: Theme.radius-size-m;
-    in property <bool> hot: ta.has-hover || like-ta.has-hover || more-ta.has-hover || title-ta.has-hover;
+    in property <bool> hot: ta.has-hover || like-ta.has-hover || more-ta.has-hover || title.has-hover || version-hover;
+    property <bool> version-hover;
     background: current || hot ? Theme.controls-color-secondary-default-disabled : transparent;
     ta := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.play(); } }
     if hot || current: Icon {
@@ -324,7 +363,7 @@ export component AlbumTrackRow inherits Rectangle {
         size: 28px;
         colorize: Theme.controls-color-primary-text-enabled;
     }
-    if !hot && !current: Text {
+    if !hot && !current: Label {
         x: 8px;
         width: 28px;
         horizontal-alignment: center;
@@ -334,10 +373,11 @@ export component AlbumTrackRow inherits Rectangle {
     }
     HorizontalLayout {
         x: 44px;
-        width: parent.width - 44px - 136px - (root.has-best-mark ? 40px : 0px);
+        width: parent.width - 44px - 136px - (root.has-best-mark ? 40px : 0px) - (root.has-dl-mark ? 40px : 0px);
         height: 20px;
         spacing: 4px;
-        Text {
+        // Название открывает карточку трека справа, как в оригинале (#189).
+        title := Label {
             text: item.title;
             overflow: elide;
             horizontal-stretch: 0;
@@ -345,31 +385,30 @@ export component AlbumTrackRow inherits Rectangle {
             font-size: Theme.font-size-label-m;
             font-weight: 500;
             color: current ? Theme.controls-color-primary-text-hovered : Theme.controls-color-primary-text-enabled-variant;
-            if title-ta.has-hover: Rectangle {
+            clicked => { App.row-open-track(root.block, root.index); }
+            if title.has-hover: Rectangle {
                 x: 0;
                 y: (parent.height + parent.font-size) / 2 + 1px;
                 width: min(parent.width, parent.preferred-width);
                 height: 1px;
                 background: parent.color;
             }
-            // Название открывает карточку трека справа, как в оригинале (#189).
-            title-ta := TouchArea {
-                mouse-cursor: MouseCursor.pointer;
-                clicked => { App.row-open-track(root.block, root.index); }
-            }
         }
-        if item.version != "": Text {
+        if item.version != "": Label {
             text: item.version;
             horizontal-stretch: 0;
             vertical-alignment: center;
             font-size: Theme.font-size-label-m;
             font-weight: 500;
             color: Theme.controls-color-primary-text-enabled;
+            clicked => { root.play(); }
+            changed has-hover => { root.version-hover = self.has-hover; }
         }
         if item.explicit: ExplicitMark { y: 1px; }
         Rectangle { horizontal-stretch: 1; }
     }
     if root.has-best-mark: Best { x: parent.width - 151px; }
+    if root.has-dl-mark: DownloadMark { x: parent.width - 111px - (root.has-best-mark ? 80px : 40px); state: item.dl-state; }
     Rectangle {
         x: parent.width - 111px;
         width: 40px;
@@ -396,7 +435,7 @@ export component AlbumTrackRow inherits Rectangle {
             clicked => { App.row-menu(root.block, root.index, self.absolute-position.x + 20px, self.absolute-position.y + 40px); }
         }
     }
-    if !hot: Text {
+    if !hot: Label {
         x: parent.width - 18px - self.width;
         text: item.duration;
         font-size: Theme.font-size-label-m;

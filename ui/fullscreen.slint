@@ -1,8 +1,9 @@
 // Полноэкранный плеер: обложка, очередь и синхронный текст песни.
 
 import { Theme } from "theme.slint";
-import { Icons, Icon, Cover, ArtistLinks, ExplicitMark } from "widgets.slint";
-import { T, App, TrackItem } from "state.slint";
+import { Icons, Icon, Cover, ArtistLinks, ExplicitMark, Label } from "widgets.slint";
+import { T, App } from "state.slint";
+import { TrackItem } from "models.slint";
 
 component RoundButton inherits Rectangle {
     in property <image> icon;
@@ -30,7 +31,8 @@ component QueueRow inherits Rectangle {
     callback clicked;
     height: 56px;
     border-radius: Theme.radius-size-m;
-    background: ta.has-hover ? #ffffff0d : transparent;
+    property <bool> text-hover;
+    background: ta.has-hover || title.has-hover || artists.has-hover || root.text-hover ? #ffffff0d : transparent;
     animate background { duration: App.motion ? 150ms : 0ms; }
     ta := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } }
     Cover {
@@ -56,33 +58,37 @@ component QueueRow inherits Rectangle {
         height: 18px;
         width: parent.width - 60px - 128px;
         spacing: 4px;
-        Text {
+        title := Label {
             text: item.title;
             overflow: elide;
             horizontal-stretch: 0;
             font-size: Theme.font-size-label-m;
             font-weight: 500;
             color: #ffffff;
+            clicked => { root.clicked(); }
         }
-        if item.version != "": Text {
+        if item.version != "": Label {
             text: item.version;
             horizontal-stretch: 0;
             font-size: Theme.font-size-label-m;
             font-weight: 500;
             color: #ffffff80;
+            clicked => { root.clicked(); }
+            changed has-hover => { root.text-hover = self.has-hover; }
         }
         if item.explicit: ExplicitMark { y: -1px; ink: #ffffff80; }
         Rectangle { horizontal-stretch: 1; }
     }
-    Text {
+    artists := Label {
         x: 60px;
         y: 30px;
-        width: parent.width - 60px - 128px;
+        width: min(self.preferred-width, parent.width - 60px - 128px);
         text: item.artists;
         overflow: elide;
         font-size: Theme.font-size-label-m;
         font-weight: 500;
         color: #ffffff80;
+        clicked => { root.clicked(); }
     }
     if current: Icon {
         x: parent.width - 92px;
@@ -92,7 +98,7 @@ component QueueRow inherits Rectangle {
         colorize: #ffffff80;
         TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { App.like(); } }
     }
-    Text {
+    Label {
         x: parent.width - 8px - self.width;
         y: 18px;
         text: item.duration;
@@ -141,7 +147,7 @@ component Poster inherits Rectangle {
             }
             // «Перемешать» слева, зеркально к повтору, как в SonataFullscreenControlsDesktop
             // оригинала; в волне её нет (canShuffle).
-            if !App.is-wave: RoundButton {
+            if !App.is-wave && !App.nonmusic: RoundButton {
                 x: 60px;
                 y: 180px;
                 size: 40px;
@@ -163,7 +169,24 @@ component Poster inherits Rectangle {
                 play-ta := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { App.play-pause(); } }
             }
             RoundButton { x: 240px; y: 178px; size: 44px; icon: Icons.next-small; icon-size: 20px; clicked => { App.next(); } }
-            RoundButton {
+            // В оригинале перемотка размера m, как «назад» и «вперёд»: на месте перемешивания и повтора.
+            if App.nonmusic: RoundButton {
+                x: 58px;
+                y: 178px;
+                size: 44px;
+                icon: Icons.rewind-back-small;
+                icon-size: 20px;
+                clicked => { App.seek(max(0, App.position - 15)); }
+            }
+            if App.nonmusic: RoundButton {
+                x: 298px;
+                y: 178px;
+                size: 44px;
+                icon: Icons.rewind-forward-small;
+                icon-size: 20px;
+                clicked => { App.seek(min(App.duration, App.position + 30)); }
+            }
+            if !App.nonmusic: RoundButton {
                 x: 300px;
                 y: 180px;
                 size: 40px;
@@ -196,25 +219,33 @@ component Poster inherits Rectangle {
         height: 24px;
         alignment: center;
         spacing: 4px;
-        Text {
+        title := Label {
             text: App.title;
             overflow: elide;
             vertical-alignment: center;
             font-size: Theme.font-size-label-l;
             font-weight: 500;
             color: #ffffff;
-            if title-ta.has-hover: Rectangle {
+            clicked => { App.open-current-album(); }
+            if title.has-hover: Rectangle {
                 x: 0;
                 y: (parent.height + parent.font-size) / 2 + 1px;
                 width: min(parent.width, parent.preferred-width);
                 height: 1px;
                 background: parent.color;
             }
-            title-ta := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { App.open-current-album(); } }
+        }
+        if App.track-version != "": Label {
+            text: App.track-version;
+            overflow: elide;
+            vertical-alignment: center;
+            font-size: Theme.font-size-label-l;
+            font-weight: 500;
+            color: #ffffff80;
         }
         if App.track-explicit: ExplicitMark { y: 0; size: 24px; ink: #ffffff80; }
     }
-    ArtistLinks {
+    if App.artist-list.length > 0: ArtistLinks {
         y: 448px;
         width: min(self.content-width, parent.width);
         x: (parent.width - self.width) / 2;
@@ -224,6 +255,18 @@ component Poster inherits Rectangle {
         ink: #ffffff80;
         ink-hover: #ffffffe6;
         clicked(i) => { App.open-current-artist(i); }
+    }
+    if App.artist-list.length == 0: Label {
+        y: 448px;
+        width: min(self.preferred-width, parent.width);
+        x: (parent.width - self.width) / 2;
+        height: 24px;
+        text: App.artists;
+        overflow: elide;
+        vertical-alignment: center;
+        font-size: Theme.font-size-label-l;
+        font-weight: 500;
+        color: #ffffff80;
     }
 
     // Прогресс под обложкой, время слева и справа при наведении.
@@ -240,7 +283,7 @@ component Poster inherits Rectangle {
             animate background { duration: App.motion ? 150ms : 0ms; }
         }
     }
-    if seek.has-hover || seek.pressed: Text {
+    if seek.has-hover || seek.pressed: Label {
         x: -41px;
         y: 487px;
         text: App.format-time(shown * App.duration);
@@ -248,7 +291,7 @@ component Poster inherits Rectangle {
         font-weight: 500;
         color: #ffffff80;
     }
-    if seek.has-hover || seek.pressed: Text {
+    if seek.has-hover || seek.pressed: Label {
         x: 408px;
         y: 487px;
         text: App.format-time(App.duration);
@@ -313,22 +356,26 @@ component LyricRow inherits Rectangle {
     // Прозрачность через цвет текста: opacity на элементе с детьми рисуется отдельным
     // слоем во всю область отрисовки, и в программном Skia каждая строка стоит кадр.
     property <float> alpha: shade;
-    animate alpha { duration: App.motion ? 450ms : 0ms; }
-    // Масштаб идёт ступенями по 2,5%: у каждого промежуточного размера свои глифы,
-    // и плавная анимация растеризовала бы строку заново в каждом кадре и раздувала кэш.
+    animate alpha { duration: App.motion ? 300ms : 0ms; easing: ease-out; }
     property <float> grow: active ? 1 : 0;
-    animate grow { duration: App.motion ? 450ms : 0ms; }
-    label := Text {
-        transform-scale: 1 + round(root.grow * 8) * 0.025;
+    animate grow { duration: App.motion ? 300ms : 0ms; easing: ease-out; }
+    Rectangle {
         x: parent.width * 0.1;
         width: parent.width * 0.8;
-        text: root.text;
-        wrap: word-wrap;
-        horizontal-alignment: center;
-        font-family: App.headline-font;
-        font-size: root.font-size;
-        font-weight: 700;
-        color: #e6e6e6.with-alpha(root.alpha * root.fade);
+        height: label.preferred-height;
+        transform-scale: 1 + root.grow * 0.2;
+        label := Label {
+            // Масштабируем кэш снаружи, чтобы промежуточные размеры не создавали новые глифы.
+            cache-rendering-hint: App.motion && root.grow > 0 && root.grow < 1;
+            width: parent.width;
+            text: root.text;
+            wrap: word-wrap;
+            horizontal-alignment: center;
+            font-family: App.headline-font;
+            font-size: root.font-size;
+            font-weight: 700;
+            color: #e6e6e6.with-alpha(root.alpha * root.fade);
+        }
     }
     TouchArea {
         enabled: root.clickable;
@@ -381,7 +428,7 @@ component SyncLyrics inherits Rectangle {
         paused: !App.playing;
         fade: root.appear;
     }
-    if !App.lyrics-loading && App.lyrics.length == 0: Text {
+    if !App.lyrics-loading && App.lyrics.length == 0: Label {
         y: root.inset;
         width: root.width;
         horizontal-alignment: center;
@@ -408,7 +455,7 @@ component SyncLyrics inherits Rectangle {
                 paused: !App.playing;
                 fade: root.appear;
             }
-            if !root.scrolled && root.state == 1: Text {
+            if !root.scrolled && root.state == 1: Label {
                 text: App.lyric-counter;
                 horizontal-alignment: center;
                 font-family: App.headline-font;
@@ -439,7 +486,7 @@ component SyncLyrics inherits Rectangle {
         }
         VerticalLayout {
             padding-top: root.window-width * 0.0625;
-            if App.lyrics-writers != "": Text {
+            if App.lyrics-writers != "": Label {
                 text: T.t("Авторы: ") + App.lyrics-writers;
                 wrap: word-wrap;
                 horizontal-alignment: center;
@@ -447,7 +494,7 @@ component SyncLyrics inherits Rectangle {
                 font-weight: 500;
                 color: #ffffff.with-alpha(0.5 * root.appear);
             }
-            if App.lyrics-source != "": Text {
+            if App.lyrics-source != "": Label {
                 text: T.t("Источник: ") + App.lyrics-source;
                 wrap: word-wrap;
                 horizontal-alignment: center;
@@ -504,12 +551,13 @@ export component FullscreenPlayer inherits Rectangle {
 
     // Очередь: «Сейчас играет …», текущий трек, «Далее в очереди».
     if App.fs-mode == 1: Flickable {
+        mouse-drag-pan-enabled: false;
         x: root.width / 2 - 35px;
         y: py;
         width: root.width - self.x - 52px;
         height: root.height - py - 40px;
         content-height: 152px + App.queue.length * 56px + 40px;
-        Text {
+        Label {
             x: 0;
             y: 0;
             text: T.t("Сейчас играет ") + App.queue-header;
@@ -517,10 +565,10 @@ export component FullscreenPlayer inherits Rectangle {
             font-weight: 500;
             color: #ffffff;
         }
-        Text {
+        Label {
             x: 0;
             y: 20px;
-            width: parent.width;
+            width: min(self.preferred-width, parent.width);
             text: App.queue-title;
             overflow: elide;
             font-family: App.headline-font;
@@ -544,7 +592,7 @@ export component FullscreenPlayer inherits Rectangle {
             };
             clicked => { App.play-pause(); }
         }
-        if App.queue.length > 0: Text {
+        if App.queue.length > 0: Label {
             x: 0;
             y: 152px;
             text: T.t("Далее в очереди");

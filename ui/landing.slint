@@ -1,8 +1,9 @@
 // Лендинги по скелету сервера: «Для вас и Тренды», «Концерты», «Книги и подкасты», «Чарт».
 
 import { Theme } from "theme.slint";
-import { Icons, Icon, Cover, Pic, Shimmer, ExplicitMark, NavCircle, ScrollBar } from "widgets.slint";
-import { T, App, LBlock, LCard, LTab, ChartRow, TrackItem } from "state.slint";
+import { Icons, Icon, Cover, Pic, Shimmer, ExplicitMark, NavCircle, ScrollBar, CarouselMemory, Label } from "widgets.slint";
+import { T, App } from "state.slint";
+import { LBlock, LCard, LTab, ChartRow, TrackItem } from "models.slint";
 import { TrackRow, ChartLine } from "rows.slint";
 import { CarouselArrow, CardPlay, PlaylistCardActions } from "shelf.slint";
 
@@ -26,7 +27,7 @@ component LHeader inherits Rectangle {
         radius: Theme.radius-size-s;
         source: block.cover;
     }
-    title := Text {
+    title := Label {
         x: tx;
         y: has-cover ? 6px : 0px;
         height: 26px;
@@ -52,7 +53,7 @@ component LHeader inherits Rectangle {
         mouse-cursor: block.more ? MouseCursor.pointer : MouseCursor.default;
         clicked => { App.landing-header(root.index); }
     }
-    if block.desc != "": Text {
+    if block.desc != "": Label {
         x: tx;
         y: title.y + 26px;
         width: min(461px, root.width - tx);
@@ -98,7 +99,7 @@ export component LPill inherits Rectangle {
     animate background { duration: App.motion ? 150ms : 0ms; }
     if cover.width > 0: Cover { x: pad; y: (root.h - root.cs) / 2; width: root.cs; height: root.cs; round: true; source: root.cover; }
     if cover2.width > 0: Cover { x: pad + 26px; y: (root.h - root.cs) / 2; width: root.cs; height: root.cs; round: true; source: root.cover2; }
-    t1 := Text {
+    t1 := Label {
         x: pad + covers-w;
         y: subtitle != "" ? 8px : (root.h - 20px) / 2;
         height: 20px;
@@ -107,7 +108,7 @@ export component LPill inherits Rectangle {
         font-weight: 700;
         color: Theme.controls-color-primary-text-enabled-variant;
     }
-    t2 := Text {
+    t2 := Label {
         x: pad + covers-w;
         y: 28px;
         visible: root.subtitle != "";
@@ -137,7 +138,7 @@ component LTile inherits Rectangle {
         source: card.cover;
     }
     // Чарт книг: место и движение слева от названия.
-    if chart: Text {
+    if chart: Label {
         x: 8px;
         y: root.size + 7px;
         width: 12px;
@@ -155,7 +156,7 @@ component LTile inherits Rectangle {
         colorize: card.trend == 2 ? Theme.message-color-successful-text-enabled : card.trend == 3 ? Theme.message-color-error-text-enabled : card.trend == 4 ? Theme.controls-color-primary-default-enabled : Theme.controls-color-primary-text-enabled;
     }
     property <length> tx: chart ? 32px : 0px;
-    title := Text {
+    title := Label {
         x: tx;
         y: root.size + 8px;
         width: root.size - tx - (card.explicit ? 22px : 0px);
@@ -171,7 +172,7 @@ component LTile inherits Rectangle {
     }
     if card.explicit: ExplicitMark { x: root.size - 18px; y: root.size + 7px; }
     property <length> after: root.size + 8px + title.height;
-    sub := Text {
+    sub := Label {
         visible: card.subtitle != "";
         x: tx;
         y: after;
@@ -185,7 +186,7 @@ component LTile inherits Rectangle {
         color: Theme.controls-color-primary-text-enabled;
     }
     property <length> after2: after + sub.height;
-    if card.sub2 != "": Text {
+    if card.sub2 != "": Label {
         x: tx;
         y: after2;
         width: root.size - tx;
@@ -202,7 +203,7 @@ component LTile inherits Rectangle {
         spacing: 0px;
         alignment: start;
         Icon { y: -1px; source: Icons.like-variant; size: 20px; colorize: Theme.controls-color-primary-text-enabled; }
-        Text {
+        Label {
             text: card.likes;
             vertical-alignment: center;
             font-size: Theme.font-size-label-s;
@@ -234,6 +235,7 @@ component LTile inherits Rectangle {
 
 // Лента карточек со стрелками: общая для всех каруселей.
 component Strip inherits Rectangle {
+    in property <string> key;
     in property <int> count;
     in property <length> step;
     in property <length> item-w;
@@ -247,6 +249,7 @@ component Strip inherits Rectangle {
     out property <length> shift: -first * step;
     public function back() { first = max(0, first - fit); }
     public function forward() { first = min(max(0, count - fit), first + fit); }
+    CarouselMemory { key: root.key; first <=> root.first; count: root.count; last: root.count - root.fit; }
 }
 
 // Сетка «Мне нравится» и «История» над блоками «Для вас».
@@ -272,7 +275,7 @@ component LikesHistory inherits Rectangle {
             background: Theme.controls-color-secondary-default-enabled;
             Icon { source: Icons.history-m; size: 32px; colorize: Theme.controls-color-primary-text-enabled-variant; }
         }
-        t := Text {
+        t := Label {
             x: 82px;
             y: 18px;
             text: c.title;
@@ -282,7 +285,7 @@ component LikesHistory inherits Rectangle {
             color: Theme.controls-color-primary-text-enabled-variant;
         }
         Icon { x: 82px + t.preferred-width + 4px; y: 19px; source: Icons.arrow-right; size: 24px; colorize: Theme.controls-color-primary-text-enabled; }
-        Text {
+        Label {
             x: 82px;
             y: 44px;
             width: parent.width - 82px - 90px;
@@ -304,7 +307,7 @@ component AlbumPromo inherits Rectangle {
     in property <int> index;
     in property <bool> near;
     property <length> w: (self.width - 32px) / 3;
-    strip := Strip { near: root.near; count: block.cards.length; step: root.w + 16px; item-w: root.w; width: root.width; }
+    strip := Strip { key: root.block.id; near: root.near; count: block.cards.length; step: root.w + 16px; item-w: root.w; width: root.width; }
     hdr := LHeader { x: 0; y: 0; width: root.width; block: root.block; index: root.index; arrows: block.cards.length > 3; can-back: strip.can-back; can-forward: strip.can-forward; back => { strip.back(); } forward => { strip.forward(); } }
     height: 26px + 19px + 214px + 48px;
     Rectangle {
@@ -335,7 +338,7 @@ component AlbumPromo inherits Rectangle {
                         alignment: center;
                         spacing: 4px;
                         Icon { y: 14px; source: Icons.play-xxs; size: 20px; colorize: #000000; }
-                        Text { vertical-alignment: center; text: T.t("Слушать"); font-size: Theme.font-size-label-m; font-weight: 500; color: #000000; }
+                        Label { vertical-alignment: center; text: T.t("Слушать"); font-size: Theme.font-size-label-m; font-weight: 500; color: #000000; }
                     }
                     TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { App.landing-play(root.index, i); } }
                 }
@@ -345,10 +348,10 @@ component AlbumPromo inherits Rectangle {
                 height: 15px;
                 spacing: 4px;
                 alignment: start;
-                Text { text: c.title; overflow: elide; font-size: Theme.font-size-label-s; font-weight: 500; color: Theme.controls-color-primary-text-enabled-variant; }
+                Label { text: c.title; overflow: elide; font-size: Theme.font-size-label-s; font-weight: 500; color: Theme.controls-color-primary-text-enabled-variant; }
                 if c.explicit: ExplicitMark { y: -2px; }
             }
-            Text { x: 0; y: 241px; width: parent.width; text: c.subtitle; overflow: elide; font-size: Theme.font-size-label-s; font-weight: 500; color: Theme.controls-color-primary-text-enabled; }
+            Label { x: 0; y: 241px; width: parent.width; text: c.subtitle; overflow: elide; font-size: Theme.font-size-label-s; font-weight: 500; color: Theme.controls-color-primary-text-enabled; }
             TouchArea { y: 0; height: 214px; mouse-cursor: MouseCursor.pointer; clicked => { App.landing-open(root.index, i); } }
         }
     }
@@ -366,7 +369,7 @@ component ReleaseCard inherits Rectangle {
     // radial-gradient(circle at 50% -200%) оригинала: на высоте плашки это почти вертикальный переход.
     background: @linear-gradient(180deg, card.bg.mix(card.bg2, 0.6) 0%, card.bg.mix(card.bg2, 0.91) 100%);
     Cover { x: 8px; y: 8px; width: 64px; height: 64px; radius: 6px; source: card.cover; }
-    title := Text {
+    title := Label {
         x: 80px;
         y: self.preferred-height > 20px ? 13px : 22px;
         width: parent.width - 80px - (card.explicit ? 92px : 68px);
@@ -378,7 +381,7 @@ component ReleaseCard inherits Rectangle {
         font-weight: 500;
         color: #e6e6e6;
     }
-    Text {
+    Label {
         x: 80px;
         y: title.y + min(36px, title.preferred-height);
         width: title.width;
@@ -407,7 +410,7 @@ component SimplePromo inherits Rectangle {
     in property <int> index;
     in property <bool> near;
     property <length> w: (self.width - 32px) / 3;
-    strip := Strip { near: root.near; count: block.cards.length; step: root.w + 16px; item-w: root.w; width: root.width; }
+    strip := Strip { key: root.block.id; near: root.near; count: block.cards.length; step: root.w + 16px; item-w: root.w; width: root.width; }
     LHeader { x: 0; y: 0; width: root.width; block: root.block; index: root.index; arrows: block.cards.length > 3; can-back: strip.can-back; can-forward: strip.can-forward; back => { strip.back(); } forward => { strip.forward(); } }
     height: 45px + 80px;
     Rectangle {
@@ -431,7 +434,7 @@ component NewReleases inherits Rectangle {
     in property <LBlock> block;
     in property <int> index;
     in property <bool> near;
-    strip := Strip { near: root.near; count: block.cards.length; step: 356px; item-w: 340px; width: root.width; }
+    strip := Strip { key: root.block.id; near: root.near; count: block.cards.length; step: 356px; item-w: 340px; width: root.width; }
     LHeader { x: 0; y: 0; width: root.width; block: root.block; index: root.index; arrows: block.cards.length > strip.fit; can-back: strip.can-back; can-forward: strip.can-forward; back => { strip.back(); } forward => { strip.forward(); } }
     height: 48px + 298px;
     Rectangle {
@@ -454,7 +457,7 @@ component NewReleases inherits Rectangle {
                 cache-rendering-hint: App.motion;
                 Pic { width: parent.width; height: parent.height; source: c.cover2; }
                 Rectangle { background: @linear-gradient(180deg, c.bg.with-alpha(0) 31%, c.bg.with-alpha(0.4) 70%); }
-                Text {
+                Label {
                     x: 28px;
                     y: 183px;
                     width: 226px;
@@ -492,7 +495,7 @@ component VibeButton inherits Rectangle {
     border-color: #0000001a;
     if card.cover.width > 0: Pic { width: parent.width; height: parent.height; source: card.cover; opacity: 0.5; }
     if ta.has-hover: Rectangle { background: #ffffff14; }
-    if card.extra != "": Text {
+    if card.extra != "": Label {
         y: 12px;
         width: parent.width;
         horizontal-alignment: center;
@@ -508,7 +511,7 @@ component VibeButton inherits Rectangle {
         alignment: center;
         spacing: 4px;
         Icon { source: Icons.play-xxs; size: 20px; colorize: #ffffff; }
-        Text {
+        Label {
             vertical-alignment: center;
             text: card.title;
             font-size: 20px;
@@ -528,7 +531,7 @@ component VibeSets inherits Rectangle {
     property <length> w: (self.width - 32px) / 3;
     property <[LCard]> cards: block.cards;
     property <length> top: block.tabs.length > 0 ? 97px : block.title == "" ? 0px : block.desc != "" ? 62px : 45px;
-    strip := Strip { near: root.near; count: cards.length; step: root.w + 16px; item-w: root.w; width: root.width; }
+    strip := Strip { key: root.block.id; near: root.near; count: cards.length; step: root.w + 16px; item-w: root.w; width: root.width; }
     if block.title != "": LHeader { x: 0; y: 0; width: root.width; block: root.block; index: root.index; arrows: cards.length > 3; can-back: strip.can-back; can-forward: strip.can-forward; back => { strip.back(); } forward => { strip.forward(); } }
     height: top + 64px;
     HorizontalLayout {
@@ -583,7 +586,7 @@ component Cards inherits Rectangle {
     in property <bool> chart;
     in property <bool> with-tabs;
     property <length> top: (block.desc != "" ? 62px : 45px) + (with-tabs ? 60px : 0px);
-    strip := Strip { near: root.near; count: block.cards.length; step: root.size + root.gap; item-w: root.size; width: root.width; }
+    strip := Strip { key: root.block.id; near: root.near; count: block.cards.length; step: root.size + root.gap; item-w: root.size; width: root.width; }
     LHeader { x: 0; y: 0; width: root.width; block: root.block; index: root.index; arrows: block.cards.length > strip.fit; can-back: strip.can-back; can-forward: strip.can-forward; back => { strip.back(); } forward => { strip.forward(); } }
     if with-tabs: HorizontalLayout {
         y: 37px;
@@ -622,7 +625,7 @@ component Mixes inherits Rectangle {
     in property <LBlock> block;
     in property <int> index;
     in property <bool> near;
-    strip := Strip { near: root.near; count: block.cards.length; step: 207px; item-w: 191px; width: root.width; }
+    strip := Strip { key: root.block.id; near: root.near; count: block.cards.length; step: 207px; item-w: 191px; width: root.width; }
     LHeader { x: 0; y: 0; width: root.width; block: root.block; index: root.index; arrows: block.cards.length > strip.fit; can-back: strip.can-back; can-forward: strip.can-forward; back => { strip.back(); } forward => { strip.forward(); } }
     height: 45px + 18px + 115px + 8px + 48px;
     Rectangle {
@@ -645,7 +648,7 @@ component Mixes inherits Rectangle {
                 if c.cover2.width > 0: Pic { width: parent.width; height: 99px; source: c.cover2; opacity: 0.5; }
             }
             Cover { x: 38px; y: 18px; width: 115px; height: 115px; radius: 6px; source: c.cover; }
-            Text {
+            Label {
                 y: 141px;
                 width: parent.width;
                 horizontal-alignment: center;
@@ -699,7 +702,7 @@ export component ConcertTile inherits Rectangle {
                 source: App.concert-date-bg;
                 image-fit: cover;
             }
-            Text {
+            Label {
                 y: 6px;
                 width: parent.width;
                 horizontal-alignment: center;
@@ -708,7 +711,7 @@ export component ConcertTile inherits Rectangle {
                 font-weight: 700;
                 color: #00000080;
             }
-            Text {
+            Label {
                 y: 22px;
                 width: parent.width;
                 horizontal-alignment: center;
@@ -718,7 +721,7 @@ export component ConcertTile inherits Rectangle {
                 font-weight: 700;
                 color: #000000e6;
             }
-            Text {
+            Label {
                 y: big ? 54px : 50px;
                 width: parent.width;
                 horizontal-alignment: center;
@@ -729,7 +732,7 @@ export component ConcertTile inherits Rectangle {
             }
         }
     }
-    Text {
+    Label {
         y: root.ih + 8px;
         width: root.width;
         text: card.title;
@@ -738,7 +741,7 @@ export component ConcertTile inherits Rectangle {
         font-weight: 500;
         color: Theme.controls-color-primary-text-enabled-variant;
     }
-    Text {
+    Label {
         y: root.ih + 32px;
         width: root.width;
         text: big ? card.subtitle + " • " + card.sub2 : card.subtitle;
@@ -747,7 +750,7 @@ export component ConcertTile inherits Rectangle {
         font-weight: 500;
         color: Theme.controls-color-primary-text-enabled;
     }
-    if !big: Text {
+    if !big: Label {
         y: root.ih + 52px;
         width: root.width;
         text: card.sub2;
@@ -764,7 +767,7 @@ export component ConcertTile inherits Rectangle {
         height: 46px;
         border-radius: 23px;
         background: pta.has-hover ? Theme.controls-color-primary-default-hovered : Theme.controls-color-primary-default-enabled;
-        price := Text { text: card.extra; font-size: Theme.font-size-label-s; font-weight: 500; color: #000000; }
+        price := Label { text: card.extra; font-size: Theme.font-size-label-s; font-weight: 500; color: #000000; }
         pta := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } }
     }
 }
@@ -775,7 +778,7 @@ component Concerts inherits Rectangle {
     in property <bool> near;
     property <bool> big: block.kind == "CONCERTS_BIG";
     property <length> w: big ? (self.width - 32px) / 3 : 186px;
-    strip := Strip { near: root.near; count: block.cards.length; step: big ? root.w + 16px : 202px; item-w: big ? root.w : 186px; width: root.width; }
+    strip := Strip { key: root.block.id; near: root.near; count: block.cards.length; step: big ? root.w + 16px : 202px; item-w: big ? root.w : 186px; width: root.width; }
     LHeader { x: 0; y: 0; width: root.width; block: root.block; index: root.index; arrows: block.cards.length > strip.fit; can-back: strip.can-back; can-forward: strip.can-forward; back => { strip.back(); } forward => { strip.forward(); } }
     height: 45px + (big ? 333px + 9px + 24px + 20px + 36px + 46px : 265px + 9px + 64px);
     Rectangle {
@@ -823,6 +826,7 @@ component TrackColumns inherits Rectangle {
     property <length> col-w: (self.width - 24px) / 2;
     property <int> pages: ceil(max(block.tracks.length, block.chart.length) / 8);
     in-out property <int> page: 0;
+    CarouselMemory { key: root.block.id; first <=> root.page; count: root.pages; last: root.pages - 1; }
     property <bool> has-cover: block.cover.width > 0;
     property <length> top: has-cover ? 82px : block.desc != "" ? 62px : 45px;
     LHeader {
@@ -876,7 +880,7 @@ component Donations inherits Rectangle {
     in property <int> index;
     in property <bool> near;
     property <length> w: (self.width - 32px) / 3;
-    strip := Strip { near: root.near; count: block.cards.length; step: root.w + 16px; item-w: root.w; width: root.width; }
+    strip := Strip { key: root.block.id; near: root.near; count: block.cards.length; step: root.w + 16px; item-w: root.w; width: root.width; }
     LHeader { x: 0; y: 0; width: root.width; block: root.block; index: root.index; arrows: block.cards.length > 3; can-back: strip.can-back; can-forward: strip.can-forward; back => { strip.back(); } forward => { strip.forward(); } }
     height: 53px + 156px;
     Rectangle {
@@ -889,7 +893,7 @@ component Donations inherits Rectangle {
             x: strip.shift + i * (root.w + 16px);
             width: root.w;
             Cover { x: 0; y: 0; width: 156px; height: 156px; round: true; source: c.cover; }
-            name := Text {
+            name := Label {
                 x: 172px;
                 y: 29px;
                 width: parent.width - 172px;
@@ -900,7 +904,7 @@ component Donations inherits Rectangle {
                 font-weight: 700;
                 color: Theme.controls-color-primary-text-enabled-variant;
             }
-            goal := Text {
+            goal := Label {
                 x: 172px;
                 y: 55px;
                 width: parent.width - 172px;
@@ -921,7 +925,7 @@ component Donations inherits Rectangle {
                     alignment: center;
                     spacing: 4px;
                     Icon { y: 11px; source: Icons.ruble; size: 18px; colorize: Theme.controls-color-primary-text-enabled-variant; }
-                    Text { vertical-alignment: center; text: T.t("Поддержать"); font-size: Theme.font-size-label-m; font-weight: 500; color: Theme.controls-color-primary-text-enabled-variant; }
+                    Label { vertical-alignment: center; text: T.t("Поддержать"); font-size: Theme.font-size-label-m; font-weight: 500; color: Theme.controls-color-primary-text-enabled-variant; }
                 }
                 dta := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { App.landing-open(root.index, i); } }
             }
@@ -946,7 +950,7 @@ component Special inherits Rectangle {
         source: block.cover;
         image-fit: contain;
     }
-    Text {
+    Label {
         x: 24px;
         y: 32px;
         width: 473px;
@@ -956,7 +960,7 @@ component Special inherits Rectangle {
         font-weight: 900;
         color: block.ink;
     }
-    Text {
+    Label {
         x: 24px;
         y: 68px;
         width: 473px;
@@ -972,7 +976,7 @@ component Special inherits Rectangle {
         height: 44px;
         border-radius: 22px;
         background: block.button-bg;
-        btn := Text { text: block.button; font-size: Theme.font-size-label-m; font-weight: 500; color: block.button-fg; }
+        btn := Label { text: block.button; font-size: Theme.font-size-label-m; font-weight: 500; color: block.button-fg; }
     }
     TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { App.landing-open(root.index, 0); } }
     if block.ad: Rectangle {
@@ -983,7 +987,7 @@ component Special inherits Rectangle {
         border-top-left-radius: 4px;
         border-bottom-right-radius: 12px;
         background: #00000014;
-        Text { x: 6px; text: T.t("Реклама"); font-size: 12px; font-weight: 500; color: Theme.controls-color-primary-text-enabled-variant; }
+        Label { x: 6px; text: T.t("Реклама"); font-size: 12px; font-weight: 500; color: Theme.controls-color-primary-text-enabled-variant; }
         Icon { x: 59px; source: Icons.more-small; size: 18px; colorize: Theme.controls-color-primary-text-enabled-variant; }
     }
 }
@@ -993,7 +997,7 @@ component Promotions inherits Rectangle {
     in property <LBlock> block;
     in property <int> index;
     in property <bool> near;
-    strip := Strip { near: root.near; count: block.cards.length; step: 372px; item-w: 356px; width: root.width; }
+    strip := Strip { key: root.block.id; near: root.near; count: block.cards.length; step: 372px; item-w: 356px; width: root.width; }
     LHeader { x: 0; y: 0; width: root.width; block: root.block; index: root.index; arrows: block.cards.length > strip.fit; can-back: strip.can-back; can-forward: strip.can-forward; back => { strip.back(); } forward => { strip.forward(); } }
     height: 45px + 236px + 8px + 36px;
     Rectangle {
@@ -1006,8 +1010,8 @@ component Promotions inherits Rectangle {
             x: strip.shift + i * 372px;
             width: 356px;
             Cover { y: 0; width: 356px; height: 236px; radius: Theme.radius-size-l; source: c.cover; }
-            Text { y: 245px; width: 356px; text: c.title; overflow: elide; font-size: Theme.font-size-label-s; font-weight: 500; color: Theme.controls-color-primary-text-enabled-variant; }
-            Text { y: 263px; width: 356px; text: c.subtitle; overflow: elide; font-size: Theme.font-size-label-s; font-weight: 500; color: Theme.controls-color-primary-text-enabled; }
+            Label { y: 245px; width: 356px; text: c.title; overflow: elide; font-size: Theme.font-size-label-s; font-weight: 500; color: Theme.controls-color-primary-text-enabled-variant; }
+            Label { y: 263px; width: 356px; text: c.subtitle; overflow: elide; font-size: Theme.font-size-label-s; font-weight: 500; color: Theme.controls-color-primary-text-enabled; }
             TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { App.landing-open(root.index, i); } }
         }
     }
@@ -1030,7 +1034,7 @@ component ContinueListen inherits Rectangle {
         property <bool> last: c.extra == "last";
         if last: Cover { x: 12px; y: 13px; width: 58px; height: 58px; radius: 4px; source: c.cover; }
         if !last && c.cover.width > 0: Cover { x: parent.width - 73px; y: 13px; width: 58px; height: 58px; radius: 4px; source: c.cover; }
-        ct := Text {
+        ct := Label {
             x: last ? 82px : 12px;
             y: last ? 20px : 30px;
             width: min(self.preferred-width, last ? parent.width - 82px - 100px : parent.width - 130px);
@@ -1041,7 +1045,7 @@ component ContinueListen inherits Rectangle {
             color: #ffffff;
         }
         Icon { x: ct.x + ct.width + 4px; y: ct.y; source: Icons.arrow-right; size: 24px; colorize: #ffffff80; }
-        if last: Text {
+        if last: Label {
             x: 82px;
             y: 44px;
             text: c.subtitle;
@@ -1077,7 +1081,7 @@ component ItemList inherits Rectangle {
         y: floor(i / root.cols) * (26px + Theme.spacer-size-xxs);
         width: root.col-w;
         height: 26px;
-        name := Text {
+        name := Label {
             x: 0;
             width: min(self.preferred-width, parent.width - 28px);
             text: c.title;
@@ -1111,7 +1115,7 @@ component Overview inherits Rectangle {
     property <length> full: body.preferred-height;
     property <bool> cut: block.lines > 0 && full > block.lines * 20px + 1px;
     height: (cut ? block.lines * 20px + Theme.spacer-size-xxxs + 20px : full);
-    body := Text {
+    body := Label {
         x: 0;
         y: 0;
         width: min(800px, root.width);
@@ -1127,7 +1131,7 @@ component Overview inherits Rectangle {
         y: body.height + Theme.spacer-size-xxxs;
         width: further.preferred-width;
         height: 20px;
-        further := Text {
+        further := Label {
             text: T.t("Далее");
             vertical-alignment: center;
             font-size: Theme.font-size-label-m;
@@ -1165,7 +1169,7 @@ component PageTabs inherits Rectangle {
 }
 
 // Отступ снизу после блока, как у оригинала.
-component BlockView inherits VerticalLayout {
+export component BlockView inherits VerticalLayout {
     in property <LBlock> block;
     in property <int> index;
     // Курсор над страницей (в координатах колонки блоков): стрелки карусели видны только у блока под ним.
@@ -1217,8 +1221,13 @@ export component LandingPage inherits Rectangle {
     property <length> pad: 25px;
     // Другая страница — снова сверху.
     property <string> page-title: App.landing-title;
-    changed page-title => { flick.content-y = 0; }
+    changed page-title => {
+        if !App.scroll-hold {
+            flick.content-y = 0;
+        }
+    }
     flick := Flickable {
+        mouse-drag-pan-enabled: false;
         width: root.width;
         height: root.height;
         content-height: col.preferred-height;
@@ -1238,7 +1247,7 @@ export component LandingPage inherits Rectangle {
                     icon: Icons.arrow-left-small;
                     clicked => { App.go-back(); }
                 }
-                Text {
+                Label {
                     vertical-alignment: center;
                     text: App.landing-title;
                     overflow: elide;
@@ -1255,7 +1264,7 @@ export component LandingPage inherits Rectangle {
                     height: 24px;
                     alignment: start;
                     spacing: 0px;
-                    Text { text: T.t("Рядом"); vertical-alignment: center; font-size: 16px; font-weight: 500; color: Theme.controls-color-primary-text-enabled-variant; }
+                    Label { text: T.t("Рядом"); vertical-alignment: center; font-size: 16px; font-weight: 500; color: Theme.controls-color-primary-text-enabled-variant; }
                     Icon { y: 3px; source: Icons.arrow-down-tiny; size: 18px; colorize: Theme.controls-color-primary-text-enabled-variant; }
                 }
             }
@@ -1290,7 +1299,7 @@ export component LandingPage inherits Rectangle {
             clicked => { App.landing-select-tab(k); }
         }
     }
-    if sticky && App.landing-tabs.length == 0: Text {
+    if sticky && App.landing-tabs.length == 0: Label {
         x: root.pad;
         y: 12px;
         text: App.landing-title;
@@ -1309,6 +1318,7 @@ export component LandingPage inherits Rectangle {
 export component ChartPage inherits Rectangle {
     property <length> pad: 25px;
     flick := Flickable {
+        mouse-drag-pan-enabled: false;
         width: root.width;
         height: root.height;
         content-height: 103px + App.chart-rows.length * 56px + 40px;
@@ -1320,7 +1330,7 @@ export component ChartPage inherits Rectangle {
             visible: self.y + flick.content-y > -60px && self.y + flick.content-y < root.height + 60px;
             border-radius: Theme.radius-size-m;
             background: row.hot ? Theme.controls-color-secondary-default-disabled : transparent;
-            Text {
+            Label {
                 x: 12px;
                 y: 6px;
                 width: 20px;
@@ -1367,7 +1377,7 @@ export component ChartPage inherits Rectangle {
         enabled: App.can-back;
         clicked => { App.go-back(); }
     }
-    Text {
+    Label {
         x: root.pad + 48px;
         y: sticky ? 12px : 25px;
         height: 32px;

@@ -56,7 +56,7 @@ fn render(color: [u8; 3]) -> Image {
 
 /// Цвет подложки — корзина палитры «Моей волны» по оттенку обложки, серые по светлоте.
 pub fn tint(cover: Option<[u8; 3]>) -> [u8; 3] {
-    use crate::palette::{BUCKETS, LIGHTNESS};
+    use yamusic_core::data::palette::{BUCKETS, LIGHTNESS};
     let by_name = |n: &str| BUCKETS.iter().find(|b| b.0 == n);
     let fallback = by_name("slate").map_or([0x4F, 0x6C, 0x9B], |b| b.3);
     let Some(c) = cover else { return fallback };

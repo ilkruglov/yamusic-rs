@@ -2,6 +2,7 @@
 
 import { Theme } from "theme.slint";
 import { App } from "state.slint";
+import { MenuIcon } from "models.slint";
 
 // Картинки задаёт Rust при запуске из спрайта официального приложения.
 export global Icons {
@@ -99,6 +100,8 @@ export global Icons {
     in property <image> play-m;
     in property <image> pause-m;
     in property <image> shuffle-small;
+    in property <image> rewind-back-small;
+    in property <image> rewind-forward-small;
     in property <image> repeat-small;
     in property <image> repeat-one-small;
     in property <image> users;
@@ -111,10 +114,16 @@ export global Icons {
     in property <image> m-dislike;
     in property <image> m-disliked;
     in property <image> m-add-playlist;
+    in property <image> m-add;
     in property <image> m-lyrics;
     in property <image> m-queue;
     in property <image> m-share;
     in property <image> m-pin;
+    in property <image> m-pin-filled;
+    in property <image> m-repeat;
+    in property <image> m-repeat-one;
+    in property <image> m-sync-lyrics;
+    in property <image> m-settings;
     in property <image> m-unpin;
     in property <image> m-link;
     in property <image> m-code;
@@ -122,6 +131,7 @@ export global Icons {
     in property <image> m-artist;
     in property <image> m-info;
     in property <image> m-complain;
+    in property <image> m-bucket;
     in property <image> m-liked;
     in property <image> link;
     in property <image> check;
@@ -134,7 +144,45 @@ export global Icons {
     in property <image> play-filled-xl;
     in property <image> edit;
     in property <image> close-xs;
+    in property <image> close-xxxs;
     in property <image> upload;
+    in property <image> downloaded-small;
+    in property <image> m-private;
+
+    property <image> empty-icon;
+    public pure function menu-image(kind: MenuIcon) -> image {
+        return kind == MenuIcon.bucket-small ? bucket-small
+            : kind == MenuIcon.edit ? edit
+            : kind == MenuIcon.add-playlist ? m-add-playlist
+            : kind == MenuIcon.album ? m-album
+            : kind == MenuIcon.artist ? m-artist
+            : kind == MenuIcon.bucket ? m-bucket
+            : kind == MenuIcon.complain ? m-complain
+            : kind == MenuIcon.dislike ? m-dislike
+            : kind == MenuIcon.disliked ? m-disliked
+            : kind == MenuIcon.download ? m-download
+            : kind == MenuIcon.info ? m-info
+            : kind == MenuIcon.like ? m-like
+            : kind == MenuIcon.liked ? m-liked
+            : kind == MenuIcon.lyrics ? m-lyrics
+            : kind == MenuIcon.pin ? m-pin
+            : kind == MenuIcon.pin-filled ? m-pin-filled
+            : kind == MenuIcon.play-last ? m-play-last
+            : kind == MenuIcon.play-next ? m-play-next
+            : kind == MenuIcon.private ? m-private
+            : kind == MenuIcon.queue ? m-queue
+            : kind == MenuIcon.repeat ? m-repeat
+            : kind == MenuIcon.repeat-one ? m-repeat-one
+            : kind == MenuIcon.settings ? m-settings
+            : kind == MenuIcon.share ? m-share
+            : kind == MenuIcon.sync-lyrics ? m-sync-lyrics
+            : kind == MenuIcon.trailer ? m-trailer
+            : kind == MenuIcon.unpin ? m-unpin
+            : kind == MenuIcon.vibe ? m-vibe
+            : kind == MenuIcon.pencil ? pencil
+            : kind == MenuIcon.upload ? upload
+            : empty-icon;
+    }
 }
 
 // Отклик значка на лайк, как `LikeButton_scale` и `LikeButton_unscale` оригинала:
@@ -350,8 +398,8 @@ export component TipLayer inherits Rectangle {
         y: max(4px, App.tip-above ? App.tip-y - self.height : App.tip-y - self.height / 2);
         width: self.w;
         height: 28px;
-        border-radius: Theme.radius-size-s;
-        background: Theme.background-color-primary-enabled-popover;
+        border-radius: App.classic ? 0px : Theme.radius-size-s;
+        background: App.classic ? (Theme.dark ? #2b2b2b : #f2f2f2) : Theme.background-color-primary-enabled-popover;
         border-width: 1px;
         border-color: Theme.outline-color-primary-disabled;
         drop-shadow-blur: 8px;
@@ -362,9 +410,10 @@ export component TipLayer inherits Rectangle {
             text: root.shown;
             overflow: elide;
             vertical-alignment: center;
-            font-size: Theme.font-size-label-s;
-            font-weight: 500;
-            color: Theme.controls-color-primary-text-enabled-variant;
+            font-family: App.classic ? "Segoe UI" : "YS Text";
+            font-size: App.classic ? 12px : Theme.font-size-label-s;
+            font-weight: App.classic ? 400 : 500;
+            color: App.classic ? (Theme.dark ? #ffffff : #000000) : Theme.controls-color-primary-text-enabled-variant;
         }
     }
 }
@@ -434,6 +483,7 @@ export component Shimmer inherits Rectangle {
 // без сглаживания: вид тот же, а билинейной выборки на каждом кадре нет. Иначе — сглаживание.
 export component Pic inherits Image {
     image-fit: cover;
+    right-clicked => { App.image-menu(self.source); }
     property <float> ratio: max(self.width / 1px * App.dpr / max(1, self.source.width), self.height / 1px * App.dpr / max(1, self.source.height));
     image-rendering: self.ratio > 0.98 && self.ratio < 1.02 ? pixelated : smooth;
 }
@@ -515,31 +565,49 @@ export component Field inherits TextInput {
     }
 }
 
+// Текст, который выделяется мышью и копируется, как в оригинале; с обработчиком clicked ведёт себя как ссылка.
+export component Label inherits StyledText {
+    in property <brush> color <=> self.default-color;
+    in property <length> font-size <=> self.default-font-size;
+    in property <string> font-family <=> self.default-font-family;
+    selectable: true;
+    wrap: no-wrap;
+    right-clicked => {
+        if self.has-selection {
+            App.text-menu();
+        }
+    }
+    // В классике подсветка системным акцентом Windows 10, как у RichTextBlock.
+    selection-background-color: App.classic ? #0078d7 : Theme.controls-color-primary-default-enabled;
+    selection-foreground-color: App.classic ? #ffffff : Theme.controls-color-primary-on-default-enabled;
+}
+
 // Исполнители через запятую, каждый открывается отдельно.
 export component ArtistLinks inherits Rectangle {
     in property <[string]> names;
+    in property <string> font-family: "YS Text";
     in property <length> font-size: Theme.font-size-label-m;
+    in property <int> font-weight: 500;
     in property <brush> ink: Theme.controls-color-primary-text-enabled;
     in property <brush> ink-hover: Theme.controls-color-primary-text-enabled-variant;
-    in property <bool> links: true;
     out property <length> content-width: row.preferred-width;
+    out property <bool> hovered: hover-count > 0;
+    property <int> hover-count;
     callback clicked(int);
     clip: true;
     row := HorizontalLayout {
         alignment: start;
-        for n[i] in root.names: Text {
+        for n[i] in root.names: Label {
             text: i < root.names.length - 1 ? n + ", " : n;
             vertical-alignment: center;
             horizontal-stretch: 0;
+            font-family: root.font-family;
             font-size: root.font-size;
-            font-weight: 500;
-            color: ta.has-hover && root.links ? root.ink-hover : root.ink;
+            font-weight: root.font-weight;
+            color: self.has-hover ? root.ink-hover : root.ink;
             animate color { duration: App.motion ? Theme.duration-transition : 0ms; }
-            ta := TouchArea {
-                enabled: root.links;
-                mouse-cursor: MouseCursor.pointer;
-                clicked => { root.clicked(i); }
-            }
+            changed has-hover => { root.hover-count += self.has-hover ? 1 : -1; }
+            clicked => { root.clicked(i); }
         }
     }
 }
@@ -615,6 +683,36 @@ export component Fade inherits Rectangle {
     }
 }
 
+// Карусель помнит первую карточку на виду: «Назад» и «Вперёд» возвращают её туда же,
+// другой переход — в начало (scroll_memory.rs). Ставится внутрь карусели, `first` — в обе стороны.
+export component CarouselMemory {
+    in property <string> key;
+    in-out property <int> first;
+    in property <int> count;
+    // Дальше этой карточки листать некуда.
+    in property <int> last;
+    // Листать с анимацией: поднимают стрелки, восстановление опускает — карусель сразу на месте.
+    in-out property <bool> animate;
+    property <int> seq: App.scroll-seq;
+    width: 0px;
+    height: 0px;
+    // Карточек стало меньше — к концу; пока их нет (блок грузится), не трогаем.
+    function clamp-first() {
+        if root.count > 0 && root.first > max(0, root.last) {
+            root.first = max(0, root.last);
+        }
+    }
+    function restore() {
+        root.animate = false;
+        root.first = App.carousel-first(root.key);
+        root.clamp-first();
+    }
+    init => { root.restore(); }
+    changed seq => { root.restore(); }
+    changed count => { root.clamp-first(); }
+    changed first => { App.carousel-moved(root.key, root.first); }
+}
+
 // Полоса прокрутки поверх страницы. Ставится последней, на место Flickable; `content-y`
 // связывается с ним в обе стороны.
 // Как у списков оригинала (`VirtualScroll`, полоса `::-webkit-scrollbar` 24 px): бегунок с
@@ -628,15 +726,38 @@ export component ScrollBar inherits Rectangle {
     in-out property <length> content-y;
     in property <length> content-height;
     in property <bool> field-focused;
+    // Прокрутка страницы, которую помнит история переходов; у панелей — `false`.
+    in property <bool> remember: true;
     property <length> range: max(0px, root.content-height - root.height);
     // Бегунок вместе с рамкой.
-    property <length> size: max(50px, root.height * min(1, root.height / max(1px, root.content-height)));
+    property <length> size: max(App.classic ? 36px : 50px, root.height * min(1, root.height / max(1px, root.content-height)));
     property <float> value: root.range > 0 ? max(0, min(1, -root.content-y / root.range)) : 0;
     // Страница у Chromium — 87,5% высоты (`kMinFractionToStepWhenPaging`, на Windows и Linux
     // без ограничения перекрытия), в целых пикселях.
     property <length> page: max(1px, floor(root.height * 0.875 / 1px) * 1px);
     property <bool> scrolling;
+    property <int> seq: App.scroll-seq;
+    function restore() {
+        if root.remember {
+            root.content-y = -min(App.scroll-target, root.range);
+        }
+    }
+    init => { root.restore(); }
+    changed seq => { root.restore(); }
+    changed range => {
+        if App.scroll-hold {
+            root.restore();
+        }
+    }
     changed content-y => {
+        if root.remember {
+            // Не там, куда ставили (и не прижато к низу укоротившейся страницей), — значит,
+            // страницу двинул пользователь: больше её не возвращаем.
+            if App.scroll-hold && abs(-root.content-y - min(App.scroll-target, root.range)) > 1px {
+                App.scroll-hold = false;
+            }
+            App.scroll-y = -root.content-y;
+        }
         root.scrolling = true;
         // `restart()` не запускает остановленный таймер: сначала включаем, потом отсчёт заново.
         idle.running = true;
@@ -651,7 +772,56 @@ export component ScrollBar inherits Rectangle {
         }
     }
 
-    thumb := TouchArea {
+    if App.classic && root.range > 0: track := TouchArea {
+        property <bool> hot: self.has-hover || cthumb.has-hover || cthumb.pressed;
+        x: root.width - 14px;
+        y: 0;
+        width: 14px;
+        height: root.height;
+        pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down && root.height > root.size {
+                root.content-y = -root.range * max(0, min(1, (self.mouse-y - root.size / 2) / (root.height - root.size)));
+            }
+        }
+        Rectangle {
+            background: track.hot ? (Theme.dark ? #ffffff0d : #0000000a) : transparent;
+            animate background { duration: App.motion ? 120ms : 0ms; }
+        }
+        cthumb := TouchArea {
+            x: 0;
+            y: (root.height - root.size) * root.value;
+            width: parent.width;
+            height: root.size;
+            property <length> grab-y;
+            property <float> grab-value;
+            pointer-event(e) => {
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                    self.grab-y = self.absolute-position.y + self.mouse-y;
+                    self.grab-value = root.value;
+                }
+            }
+            moved => {
+                if self.pressed && root.height > root.size {
+                    root.content-y = -root.range * max(0, min(1, self.grab-value
+                        + (self.absolute-position.y + self.mouse-y - self.grab-y) / (root.height - root.size)));
+                }
+            }
+            Rectangle {
+                property <length> bar-w: track.hot ? 6px : 2px;
+                x: parent.width - self.bar-w - (track.hot ? 4px : 2px);
+                y: 2px;
+                width: self.bar-w;
+                height: max(12px, parent.height - 4px);
+                border-radius: self.bar-w / 2;
+                background: Theme.dark
+                    ? (cthumb.pressed ? #ffffffb3 : track.hot ? #ffffff8c : #ffffff59)
+                    : (cthumb.pressed ? #00000099 : track.hot ? #00000073 : #00000047);
+                animate width, x, border-radius, background { duration: App.motion ? 120ms : 0ms; }
+            }
+        }
+    }
+
+    if !App.classic: thumb := TouchArea {
         x: root.width - 24px;
         y: (root.height - root.size) * root.value;
         width: 24px;

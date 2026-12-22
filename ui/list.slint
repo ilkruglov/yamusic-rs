@@ -1,8 +1,9 @@
 // Альбом, плейлист и «Мне нравится»: шапка, список треков, редактирование плейлиста.
 
 import { Theme } from "theme.slint";
-import { Icons, Icon, Cover, Shimmer, NavArrows, Field, ArtistLinks, ScrollBar } from "widgets.slint";
-import { T, App, TrackItem } from "state.slint";
+import { Icons, Icon, Cover, Shimmer, NavArrows, Field, ArtistLinks, ScrollBar, Label } from "widgets.slint";
+import { T, App } from "state.slint";
+import { TrackItem } from "models.slint";
 import { TrackRow, AlbumTrackRow, Tab } from "rows.slint";
 
 export component HeaderButton inherits Rectangle {
@@ -24,13 +25,75 @@ export component HeaderButton inherits Rectangle {
         size: 20px;
         colorize: ink;
     }
-    label := Text {
+    label := Label {
         x: 44px;
         text: root.text;
         font-size: Theme.font-size-label-s;
         font-weight: 500;
         color: ink;
         visible: root.text != "";
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Пилюля прогресса скачивания в шапке: круговой прогресс с крестиком отмены и процентом.
+component DownloadPill inherits Rectangle {
+    in property <int> pct;
+    callback clicked;
+    property <float> p: max(0, min(0.9999, pct / 100));
+    property <angle> a: p * 360deg;
+    height: 40px;
+    width: 38px + pct-label.preferred-width + 14px;
+    border-radius: self.height / 2;
+    background: ta.pressed ? Theme.controls-color-secondary-default-pressed : ta.has-hover ? Theme.controls-color-secondary-default-hovered : Theme.controls-color-secondary-default-enabled;
+    animate background { duration: App.motion ? Theme.duration-transition : 0ms; }
+    Rectangle {
+        x: 8px;
+        y: 8px;
+        width: 24px;
+        height: 24px;
+        Rectangle {
+            x: 2px;
+            y: 2px;
+            width: 20px;
+            height: 20px;
+            border-radius: 10px;
+            border-width: 2px;
+            border-color: Theme.controls-color-secondary-on-default-enabled.transparentize(0.75);
+        }
+        if root.p > 0: Path {
+            width: 24px;
+            height: 24px;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            stroke: Theme.controls-color-primary-default-enabled;
+            stroke-width: 2px;
+            fill: transparent;
+            MoveTo { x: 12; y: 2; }
+            ArcTo {
+                radius-x: 10;
+                radius-y: 10;
+                x: 12 + 10 * sin(root.a);
+                y: 12 - 10 * cos(root.a);
+                large-arc: root.p > 0.5;
+                sweep: true;
+            }
+        }
+        Icon {
+            source: Icons.close-xxxs;
+            size: 12px;
+            colorize: Theme.controls-color-secondary-on-default-enabled;
+        }
+    }
+    pct-label := Label {
+        x: 38px;
+        text: root.pct + "%";
+        font-size: Theme.font-size-label-s;
+        font-weight: 500;
+        color: Theme.controls-color-secondary-on-default-enabled;
     }
     ta := TouchArea {
         mouse-cursor: MouseCursor.pointer;
@@ -90,6 +153,7 @@ component ListContent inherits TouchArea {
         ? floor((self.mouse-y - flick.content-y - rows-y) / row-h) : -1;
 
     flick := Flickable {
+        mouse-drag-pan-enabled: false;
         content-height: about
             ? (last-count > 0 ? last-rows-y + last-count * row-h + 16px : rows-y + about-box.height) + 32px
             : rows-y + (App.list-count + disk-rows) * row-h + (album && App.list-label != "" ? 80px : 32px);
@@ -110,7 +174,7 @@ component ListContent inherits TouchArea {
             background: @linear-gradient(180deg, App.list-tint 0%, App.list-tint.with-alpha(0) 100%);
         }
 
-        if plain: Text {
+        if plain: Label {
             x: pad + 2 * 32px + 8px + 16px;
             y: 12px;
             text: App.list-title;
@@ -146,7 +210,7 @@ component ListContent inherits TouchArea {
                 height: 32px;
                 border-radius: 16px;
                 background: #1a1a1ae6;
-                poster := Text {
+                poster := Label {
                     text: App.list-cover.width > 0 ? T.t("Изменить обложку") : T.t("Добавить обложку");
                     font-size: Theme.font-size-label-m;
                     font-weight: 500;
@@ -164,7 +228,7 @@ component ListContent inherits TouchArea {
             }
         }
 
-        Text {
+        Label {
             visible: !plain;
             x: text-x;
             y: 85px;
@@ -173,7 +237,7 @@ component ListContent inherits TouchArea {
             font-weight: 500;
             color: Theme.controls-color-primary-text-enabled;
         }
-        title := Text {
+        title := Label {
             x: text-x;
             y: 100px;
             visible: App.list-edit == 0 && !plain;
@@ -193,18 +257,22 @@ component ListContent inherits TouchArea {
             width: title.width + 56px;
             height: 57px;
             enabled: own && App.list-edit == 0;
-        }
-        if own && App.list-edit == 0 && title-ta.has-hover: Rectangle {
-            x: text-x + title.width + 16px;
-            y: 109px;
-            width: 40px;
-            height: 40px;
-            border-radius: 20px;
-            background: pencil-ta.has-hover ? Theme.controls-color-secondary-default-hovered : Theme.controls-color-secondary-default-enabled;
-            Icon { source: Icons.pencil; size: 20px; colorize: Theme.controls-color-secondary-on-default-enabled; }
-            pencil-ta := TouchArea {
-                mouse-cursor: MouseCursor.pointer;
-                clicked => { root.edit-title(); }
+            if own && App.list-edit == 0: Rectangle {
+                x: title.width + 16px;
+                y: 9px;
+                width: 40px;
+                height: 40px;
+                border-radius: 20px;
+                opacity: title-ta.has-hover ? 1 : 0;
+                animate opacity { duration: App.motion ? Theme.duration-transition : 0ms; easing: ease; }
+                background: pencil-ta.has-hover ? Theme.controls-color-secondary-default-hovered : Theme.controls-color-secondary-default-enabled;
+                animate background { duration: App.motion ? Theme.duration-transition : 0ms; }
+                Icon { source: Icons.pencil; size: 20px; colorize: Theme.controls-color-secondary-on-default-enabled; }
+                pencil-ta := TouchArea {
+                    enabled: title-ta.has-hover;
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => { root.edit-title(); }
+                }
             }
         }
         if App.list-edit > 0: Rectangle {
@@ -258,7 +326,7 @@ component ListContent inherits TouchArea {
                 ink-hover: Theme.controls-color-primary-text-hovered;
                 clicked(i) => { App.list-open-artist(i); }
             }
-            if App.list-year != "": Text {
+            if App.list-year != "": Label {
                 text: "  •  " + App.list-year;
                 vertical-alignment: center;
                 font-size: Theme.font-size-label-m;
@@ -272,7 +340,7 @@ component ListContent inherits TouchArea {
             font-size: Theme.font-size-label-m;
             font-weight: 500;
         }
-        desc := Text {
+        desc := Label {
             visible: playlist && App.list-edit != 2;
             x: text-x;
             y: 162px + edit-shift;
@@ -298,7 +366,7 @@ component ListContent inherits TouchArea {
             border-radius: 2px;
             border-width: 1.6px;
             border-color: Theme.controls-color-primary-text-enabled;
-            if desc-field.text == "": Text {
+            if desc-field.text == "": Label {
                 x: 2px;
                 y: 2px;
                 text: T.t("Добавить описание") + "...";
@@ -333,7 +401,7 @@ component ListContent inherits TouchArea {
             height: 40px;
             border-radius: 20px;
             background: save-ta.has-hover ? Theme.controls-color-secondary-default-hovered : Theme.controls-color-secondary-default-enabled;
-            Text { text: T.t("Сохранить"); font-size: Theme.font-size-label-s; font-weight: 500; color: Theme.controls-color-secondary-on-default-enabled; }
+            Label { text: T.t("Сохранить"); font-size: Theme.font-size-label-s; font-weight: 500; color: Theme.controls-color-secondary-on-default-enabled; }
             save-ta := TouchArea {
                 mouse-cursor: MouseCursor.pointer;
                 clicked => {
@@ -350,7 +418,7 @@ component ListContent inherits TouchArea {
             y: 302px;
             width: 66px;
             height: 40px;
-            Text {
+            Label {
                 text: T.t("Отменить");
                 font-size: Theme.font-size-label-m;
                 font-weight: 500;
@@ -358,7 +426,7 @@ component ListContent inherits TouchArea {
             }
             cancel-ta := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { App.list-edit = 0; } }
         }
-        if !album && !plain: Text {
+        if !album && !plain: Label {
             x: text-x;
             y: short-head ? 162px : App.list-edit == 2 ? 374px : 190px + desc-extra + edit-shift;
             width: parent.width - text-x - pad;
@@ -369,37 +437,60 @@ component ListContent inherits TouchArea {
             color: Theme.controls-color-primary-text-enabled;
         }
 
-        if !plain: HorizontalLayout {
+        if !plain: Rectangle {
             x: text-x;
             y: buttons-y;
+            width: parent.width - self.x - 45px;
             height: 40px;
-            spacing: 12px;
-            HeaderButton { primary: true; icon: App.list-source && App.playing ? Icons.pause-small : Icons.play-small; text: T.t("Слушать"); clicked => { App.play-header(); } }
-            if playlist: HeaderButton { icon: Icons.trailer-small; text: T.t("Трейлер"); clicked => { App.list-trailer(); } }
-            if album: HeaderButton { icon: App.list-liked ? Icons.liked-small : Icons.like-small; text: App.list-likes; clicked => { App.list-like(); } }
-            if playlist: HeaderButton { icon: App.list-liked ? Icons.liked-small : Icons.like-small; text: App.list-likes; clicked => { App.list-like(); } }
-            HeaderButton { icon: App.pinned ? Icons.pin-filled-small : Icons.pin-small; clicked => { App.list-pin(); } }
-            if !artist: HeaderButton {
-                icon: Icons.more-small;
-                clicked => { App.open-list-menu(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height); }
+            actions := Rectangle {
+                property <length> gap: 12px;
+                property <length> likes-extra: App.list-likes == "" ? 0px : like-label.preferred-width + 24px;
+                property <length> compact-width: play-btn.width + 5 * 40px + 5 * gap;
+                property <bool> compact: own && self.width < compact-width + likes-extra
+                    + trailer-label.preferred-width + 24px + upload-label.preferred-width + 8px;
+                property <bool> compact-like: compact && self.width < compact-width + likes-extra;
+
+                // Подписи меряются отдельно: видимость кнопок зависит от compact.
+                trailer-label := Text { visible: false; text: T.t("Трейлер"); font-size: Theme.font-size-label-s; font-weight: 500; }
+                like-label := Text { visible: false; text: App.list-likes; font-size: Theme.font-size-label-s; font-weight: 500; }
+                upload-label := Text { visible: false; text: T.t("Загрузить трек"); font-size: Theme.font-size-label-s; font-weight: 500; }
+                buttons := HorizontalLayout {
+                    x: 0;
+                    height: 40px;
+                    spacing: actions.gap;
+                    width: self.preferred-width;
+                    play-btn := HeaderButton { primary: true; icon: App.list-source && App.playing ? Icons.pause-small : Icons.play-small; text: T.t("Слушать"); clicked => { App.play-header(); } }
+                    if playlist: HeaderButton { icon: Icons.trailer-small; text: actions.compact ? "" : trailer-label.text; clicked => { App.list-trailer(); } }
+                    if album || playlist: HeaderButton { icon: App.list-liked ? Icons.liked-small : Icons.like-small; text: actions.compact-like ? "" : App.list-likes; clicked => { App.list-like(); } }
+                    HeaderButton { icon: App.pinned ? Icons.pin-filled-small : Icons.pin-small; clicked => { App.list-pin(); } }
+                    if !artist: HeaderButton {
+                        icon: Icons.more-small;
+                        clicked => { App.open-list-menu(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height); }
+                    }
+                    if App.list-downloading: DownloadPill { pct: App.list-download-pct; clicked => { App.list-download(); } }
+                    if !App.list-downloading && likes: HeaderButton { icon: Icons.download-small; clicked => { App.list-download(); } }
+                }
+                // Не левее ряда кнопок, даже если замер подписей ошибся (#233).
+                Rectangle {
+                    visible: own;
+                    x: max(parent.width - self.width, buttons.width + actions.gap);
+                    y: 0;
+                    width: actions.compact ? 40px : upload-label.preferred-width + 48px;
+                    height: actions.compact ? 40px : 38px;
+                    border-radius: self.height / 2;
+                    background: up-ta.has-hover ? Theme.controls-color-secondary-default-hovered : Theme.controls-color-secondary-default-enabled;
+                    animate background { duration: App.motion ? 150ms : 0ms; }
+                    Label {
+                        visible: !actions.compact;
+                        text: upload-label.text;
+                        font-size: Theme.font-size-label-s;
+                        font-weight: 500;
+                        color: Theme.controls-color-secondary-on-default-enabled;
+                    }
+                    if actions.compact: Icon { source: Icons.upload; size: 20px; colorize: Theme.controls-color-secondary-on-default-enabled; }
+                    up-ta := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { App.list-upload(); } }
+                }
             }
-            if likes: HeaderButton { icon: Icons.download-small; clicked => { App.list-download(); } }
-        }
-        if playlist && App.list-own: Rectangle {
-            x: parent.width - 45px - self.width;
-            y: buttons-y;
-            width: upload.preferred-width + 48px;
-            height: 38px;
-            border-radius: self.height / 2;
-            background: up-ta.has-hover ? Theme.controls-color-secondary-default-hovered : Theme.controls-color-secondary-default-enabled;
-            animate background { duration: App.motion ? 150ms : 0ms; }
-            upload := Text {
-                text: T.t("Загрузить трек");
-                font-size: Theme.font-size-label-s;
-                font-weight: 500;
-                color: Theme.controls-color-secondary-on-default-enabled;
-            }
-            up-ta := TouchArea { mouse-cursor: MouseCursor.pointer; }
         }
 
         if !album && !plain: Rectangle {
@@ -411,7 +502,7 @@ component ListContent inherits TouchArea {
             border-width: 1px;
             border-color: field.has-focus ? Theme.controls-color-secondary-outline-hovered-stroke : Theme.controls-color-secondary-outline-enabled-stroke;
             Icon { x: 12px; source: Icons.search; size: 24px; colorize: Theme.controls-color-secondary-outline-enabled-stroke; }
-            if App.list-filter == "": Text {
+            if App.list-filter == "": Label {
                 x: 44px;
                 text: T.t("Поиск трека");
                 font-size: Theme.font-size-label-m;
@@ -470,7 +561,7 @@ component ListContent inherits TouchArea {
             height: about ? self.preferred-height : 0px;
             visible: about;
             padding-bottom: App.list-desc != "" || App.list-about.length > 0 ? 16px : 0px;
-            if App.list-desc != "": Text {
+            if App.list-desc != "": Label {
                 text: App.list-desc;
                 wrap: word-wrap;
                 font-size: Theme.font-size-label-m;
@@ -481,7 +572,7 @@ component ListContent inherits TouchArea {
                 padding-top: 8px;
                 spacing: 4px;
                 alignment: start;
-                Text {
+                Label {
                     text: line.title;
                     font-size: Theme.font-size-label-m;
                     font-weight: 500;
@@ -489,7 +580,7 @@ component ListContent inherits TouchArea {
                 }
                 // Издатели через запятую, с id — ссылки на страницу лейбла
                 // (`CommonAlbumPage_labelLink`: подчёркнуты при наведении).
-                for name[k] in line.items: Text {
+                for name[k] in line.items: Label {
                     text: name + (k < line.items.length - 1 ? "," : "");
                     overflow: elide;
                     font-size: Theme.font-size-label-m;
@@ -513,7 +604,7 @@ component ListContent inherits TouchArea {
 
         // «Последние выпуски» (`entity-names.podcast-last-episodes`): заголовок h2 с отступом 16 + 10
         // слева (у описания 24), строки — как во вкладке выпусков.
-        if last-count > 0: Text {
+        if last-count > 0: Label {
             x: pad + 2px;
             y: last-rows-y - 16px - 26px;
             height: 26px;
@@ -560,7 +651,7 @@ component ListContent inherits TouchArea {
         // «Диск N», как `TextVolume_root` оригинала: строка высотой с трек
         // (`--album-page-track-height`), текст прижат к низу с отступом 16 и сдвинут на 8 слева;
         // шрифт `CommonAlbumPage_text` — label-m, 500, цвет `primary-text-enabled_variant`.
-        for d in App.list-disks: Text {
+        for d in App.list-disks: Label {
             visible: !about;
             x: row-x + 8px;
             y: rows-y + d.slot * row-h + row-h - 16px - Theme.font-line-height-label-m;
@@ -617,8 +708,8 @@ component ListContent inherits TouchArea {
             y: rows-y + (App.list-count + disk-rows) * row-h + 24px;
             height: 21px;
             spacing: 3px;
-            Text { text: T.t("Лейбл:"); font-size: Theme.font-size-label-s; color: Theme.controls-color-primary-text-enabled; vertical-alignment: center; }
-            Text {
+            Label { text: T.t("Лейбл:"); font-size: Theme.font-size-label-s; color: Theme.controls-color-primary-text-enabled; vertical-alignment: center; }
+            Label {
                 text: App.list-label;
                 font-size: Theme.font-size-label-s;
                 font-weight: 500;

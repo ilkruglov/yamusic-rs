@@ -1,7 +1,7 @@
 //! Плеер в шторке уведомлений и на экране блокировки. Саму шторку ведёт MediaService.java.
 
-use crate::config::log;
-use crate::player::{Cmd, Player};
+use yamusic_core::config::log;
+use yamusic_core::player::{Cmd, Player};
 use jni::objects::{GlobalRef, JClass, JObject, JValue};
 use jni::sys::{jint, jlong};
 use jni::{JNIEnv, NativeMethod};
@@ -44,11 +44,11 @@ pub fn changed() {
 }
 
 pub fn start(player: Player) {
+    let _ = PLAYER.set(player.clone());
     if !register() {
         log("шторка: MediaService не загрузился");
         return;
     }
-    let _ = PLAYER.set(player.clone());
     let (tx, rx) = channel();
     let _ = WAKE.set(tx);
     std::thread::spawn(move || {
@@ -114,8 +114,10 @@ fn register() -> bool {
             &[
                 NativeMethod { name: "action".into(), sig: "(I)V".into(), fn_ptr: on_action as *mut c_void },
                 NativeMethod { name: "seek".into(), sig: "(J)V".into(), fn_ptr: on_seek as *mut c_void },
+                NativeMethod { name: "volume".into(), sig: "(II)V".into(), fn_ptr: on_volume as *mut c_void },
             ],
         )?;
+        env.call_static_method(&class, "readVolume", "(Landroid/content/Context;)V", &[JValue::Object(activity)])?;
         let global = env.new_global_ref(&class)?;
         let _ = CLASS.set(global);
         Ok(())
@@ -174,7 +176,7 @@ extern "system" fn on_action(_env: JNIEnv, _class: JClass, code: jint) {
         3 => p.send(Cmd::Prev),
         4 => {
             if let Some(t) = s.track {
-                p.send(Cmd::LikeTrack(Box::new(t), None));
+                p.send(Cmd::LikeTrack(t, None));
             }
         }
         5 => p.send(Cmd::Dislike(None)),
@@ -185,5 +187,11 @@ extern "system" fn on_action(_env: JNIEnv, _class: JClass, code: jint) {
 extern "system" fn on_seek(_env: JNIEnv, _class: JClass, ms: jlong) {
     if let Some(p) = PLAYER.get() {
         p.send(Cmd::Seek(ms as f32 / 1000.0));
+    }
+}
+
+extern "system" fn on_volume(_env: JNIEnv, _class: JClass, level: jint, max: jint) {
+    if let Some(p) = PLAYER.get() {
+        p.send(Cmd::SystemVolume(level, max));
     }
 }

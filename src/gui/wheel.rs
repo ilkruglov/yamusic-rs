@@ -13,7 +13,13 @@
 //! тачпад на Linux (пиксели, `PixelDelta`) и дробные доли щелчка, которые на Windows присылают
 //! тачпад и колёсики с плавным ходом, — Chromium их тоже не анимирует (crbug.com/545234).
 
-use super::*;
+use std::cell::RefCell;
+use std::time::{Duration, Instant};
+
+use slint::{ComponentHandle, Timer, TimerMode};
+use slint::winit_030::WinitWindowAccessor;
+
+use super::{keys, with_ctx, App};
 
 /// `kEpsilon` кривой: и пиксели, и секунды.
 const EPS: f64 = 0.01;
@@ -251,7 +257,7 @@ const LINE_PX: f32 = 60.0;
 
 /// Пикселей в щелчке: по настройке Windows, как у Chromium, иначе как у Slint.
 fn line_px(horizontal: bool) -> f32 {
-    crate::sys::wheel_px(horizontal).unwrap_or(LINE_PX)
+    crate::platform::sys::wheel_px(horizontal).unwrap_or(LINE_PX)
 }
 
 /// Колёсико мыши (`LineDelta` от winit): `lx`, `ly` — щелчки, у обычного колёсика ±1.

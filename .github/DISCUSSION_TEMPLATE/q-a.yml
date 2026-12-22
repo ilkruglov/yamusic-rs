@@ -1,0 +1,25 @@
+labels: [question]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Ответы на частые вопросы уже есть в [README](https://github.com/SpolzerMod/yamusic-rs#вопросы). Если что-то сломалось, лучше открыть [issue](https://github.com/SpolzerMod/yamusic-rs/issues/new/choose): там форма подскажет, что приложить.
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Система
+      options:
+        - Windows
+        - Linux
+        - Android
+        - Неважно
+    validations:
+      required: true
+
+  - type: textarea
+    id: question
+    attributes:
+      label: Вопрос
+    validations:
+      required: true

@@ -1,0 +1,50 @@
+name: Не собирается
+description: Ошибка при сборке из исходников или упаковке
+labels: [build]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Сначала сверьтесь с [CONTRIBUTING.md](https://github.com/SpolzerMod/yamusic-rs/blob/main/CONTRIBUTING.md): там список зависимостей для каждой системы и решение частой проблемы со скачиванием Skia.
+
+  - type: input
+    id: os
+    attributes:
+      label: Система
+      placeholder: "Windows 11 24H2 · Fedora 41 · Arch"
+    validations:
+      required: true
+
+  - type: input
+    id: rustc
+    attributes:
+      label: Версия Rust
+      description: Вывод `rustc -V`.
+      placeholder: "rustc 1.95.0 (…)"
+    validations:
+      required: true
+
+  - type: input
+    id: commit
+    attributes:
+      label: Коммит или тег
+      description: Вывод `git rev-parse --short HEAD`.
+    validations:
+      required: true
+
+  - type: input
+    id: command
+    attributes:
+      label: Команда
+      placeholder: "cargo build --release"
+    validations:
+      required: true
+
+  - type: textarea
+    id: log
+    attributes:
+      label: Вывод
+      description: Первая ошибка и строк двадцать перед ней.
+      render: text
+    validations:
+      required: true

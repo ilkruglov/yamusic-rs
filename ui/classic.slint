@@ -1,0 +1,758 @@
+// Классический интерфейс: рамка окна, мини-плеер и строка поиска приложения 4.54 из Microsoft Store.
+// Размеры и цвета — из его разметки (MusicApplicationFrameTemplate, MiniPlayerControl, Colors.Dark /
+// Colors.Light). Данные и колбэки — те же, что у основного интерфейса.
+
+import { Icons, Icon, Cover, Field, ScrollBar, ArtistLinks } from "widgets.slint";
+import { App, T } from "state.slint";
+import { Page } from "models.slint";
+import { Classic, ClassicLabel, CIcons, PlayerButton } from "classic_base.slint";
+
+// Пункт меню NavigationView: высота 48, значок 24 в колонке 48, подпись 15 с отступом 12.
+component NavItem inherits Rectangle {
+    in property <image> icon;
+    in property <string> text;
+    in property <bool> selected;
+    in property <bool> compact;
+    // Аватар вместо значка.
+    in property <bool> face;
+    callback clicked;
+    height: 48px;
+    background: ta.pressed ? Classic.pane-hover.darker(0.2) : ta.has-hover ? Classic.pane-hover : transparent;
+    if selected: Rectangle {
+        x: 4px;
+        width: 2.4px;
+        height: 24px;
+        background: Classic.indicator;
+    }
+    if !face: Icon {
+        x: 12px;
+        size: 24px;
+        source: root.icon;
+        colorize: Classic.pane-fg;
+    }
+    if face: Cover {
+        x: 12px;
+        width: 24px;
+        height: 24px;
+        round: true;
+        background: Classic.placeholder;
+        source: root.icon;
+    }
+    if !compact: Text {
+        x: 60px;
+        width: parent.width - self.x - 8px;
+        text: root.text;
+        overflow: elide;
+        vertical-alignment: center;
+        font-family: Classic.font;
+        font-size: 15px;
+        color: Classic.pane-fg;
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Мини-плеер: ряд кнопок 58 и полоса перемотки 4 над ним.
+export component ClassicPlayer inherits Rectangle {
+    // Ряд кнопок страницы плеера: шире, полоса с полями 56, фон страницы.
+    in property <bool> big;
+    property <color> ink: big ? #ffffff : Classic.player-fg;
+    property <length> row-y: big ? 26.4px : 4px;
+    property <length> step: big ? 54.4px : 52.8px;
+    property <length> lead: big ? 40px : 16px;
+    property <length> rail-x: big ? 56px : 0px;
+    property <length> rail-w: self.width - 2 * rail-x;
+    property <length> rail-y: big ? 0px : -4px;
+    property <bool> on: App.has-track;
+    property <float> progress: App.duration > 0 ? App.position / App.duration : 0;
+    property <float> drag-progress: -1;
+    property <float> shown: drag-progress >= 0 ? drag-progress : progress;
+    property <bool> seek-hot: seek-ta.has-hover || drag-progress >= 0;
+    property <length> text-x: big ? 67.2px : 64px;
+    property <length> btn-icon: big ? 21px : 19px;
+    property <length> react-icon: big ? 20px : 17px;
+    property <length> track-x: big ? (App.is-wave ? (has-tune ? 278.4px : 224px) : 332.8px) : App.is-wave ? (has-tune ? 240px : 187.2px) : 292.8px;
+    property <bool> has-tune: App.is-wave && (!App.wave-context || App.wave-tunable);
+    background: big ? transparent : Classic.player-bg;
+
+    Rectangle {
+        x: root.rail-x;
+        y: root.rail-y;
+        width: root.rail-w;
+        height: 4px;
+        background: root.big ? #ffffff14 : Classic.rail;
+        Rectangle {
+            x: 0;
+            width: parent.width * root.shown;
+            background: Classic.accent;
+        }
+    }
+    if on && seek-hot: Rectangle {
+        x: root.rail-x + root.rail-w * root.shown - self.width / 2;
+        y: root.rail-y + 2px - self.height / 2;
+        width: 12px;
+        height: 12px;
+        border-radius: 6px;
+        background: Classic.accent;
+    }
+    if on && seek-hot: Text {
+        x: root.rail-x + 6px;
+        y: root.rail-y - 28px;
+        text: App.format-time(root.shown * App.duration);
+        font-family: Classic.font;
+        font-size: 12px;
+        color: root.ink;
+    }
+    if on && seek-hot: Text {
+        x: root.rail-x + root.rail-w - 6px - self.width;
+        y: root.rail-y - 28px;
+        text: App.format-time(App.duration);
+        font-family: Classic.font;
+        font-size: 12px;
+        color: root.ink;
+    }
+
+    PlayerButton {
+        x: root.lead;
+        y: root.row-y;
+        ink: root.ink;
+        icon: CIcons.prev;
+        icon-size: root.btn-icon;
+        tip: T.t("Предыдущий трек");
+        enabled: on && App.can-prev;
+        clicked => { App.prev(); }
+    }
+    PlayerButton {
+        x: root.lead + root.step;
+        y: root.row-y;
+        ink: root.ink;
+        icon: App.can-pause ? CIcons.pause : CIcons.play;
+        icon-size: root.btn-icon;
+        tip: App.can-pause ? T.t("Пауза") : T.t("Воспроизведение");
+        enabled: on;
+        clicked => { App.play-pause(); }
+    }
+    PlayerButton {
+        x: root.lead + 2 * root.step;
+        y: root.row-y;
+        ink: root.ink;
+        icon: CIcons.next;
+        icon-size: root.btn-icon;
+        tip: T.t("Следующий трек");
+        enabled: on;
+        clicked => { App.next(); }
+    }
+    if on && App.is-wave && has-tune: PlayerButton {
+        x: root.big ? 211.2px : 172px;
+        y: root.row-y;
+        ink: root.ink;
+        icon: CIcons.tune;
+        icon-size: root.btn-icon;
+        tip: T.t("Настройки радио");
+        checked: App.wave-settings-open;
+        clicked => { App.open-wave-settings(); }
+    }
+    if on && !App.is-wave: PlayerButton {
+        x: root.big ? 211.2px : 172px;
+        y: root.row-y;
+        ink: root.ink;
+        icon: App.repeat == 2 ? CIcons.repeat1 : CIcons.repeat;
+        icon-size: root.btn-icon;
+        tip: App.repeat == 0 ? T.t("Повторять список") : App.repeat == 1 ? T.t("Повторять трек") : T.t("Не повторять");
+        checked: App.repeat > 0;
+        clicked => { App.cycle-repeat(); }
+    }
+    if on && !App.is-wave: PlayerButton {
+        x: root.big ? 265.6px : 225.6px;
+        y: root.row-y;
+        ink: root.ink;
+        icon: CIcons.shuffle;
+        icon-size: root.btn-icon;
+        tip: App.shuffle ? T.t("Играть подряд") : T.t("Играть в случайном порядке");
+        checked: App.shuffle;
+        clicked => { App.toggle-shuffle(); }
+    }
+
+    if on: Rectangle {
+        x: root.track-x;
+        y: root.row-y;
+        width: max(0px, root.width - root.track-x - 244px);
+        height: 50px;
+        Cover {
+            x: 0;
+            width: 50px;
+            height: 50px;
+            radius: 4px;
+            background: self.source.width > 0 ? transparent : Classic.placeholder;
+            source: App.cover;
+            TouchArea {
+                enabled: !root.big;
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { App.open-fullscreen(0); }
+            }
+        }
+        property <length> limit: max(0px, self.width - root.text-x - 16px - 154px);
+        property <length> artists-w: App.artist-list.length > 0 ? artists-links.content-width : artists-plain.preferred-width;
+        property <length> text-w: min(limit, max(title.preferred-width, artists-w));
+        title := ClassicLabel {
+            x: root.text-x;
+            y: 4px;
+            width: min(self.preferred-width, parent.limit);
+            height: 20px;
+            text: App.title + (App.track-version != "" ? " (" + App.track-version + ")" : "");
+            overflow: elide;
+            font-family: Classic.font;
+            font-size: 14px;
+            font-weight: 600;
+            color: root.ink.with-alpha(self.has-hover ? 0.7 : 1);
+            clicked => {
+                if root.big { App.fullscreen = false; }
+                App.open-current-album();
+            }
+        }
+        artists-links := ArtistLinks {
+            visible: App.artist-list.length > 0;
+            x: root.text-x;
+            y: 26px;
+            width: min(self.content-width, parent.limit);
+            height: 16px;
+            names: App.artist-list;
+            font-family: Classic.font;
+            font-size: 12px;
+            font-weight: 600;
+            ink: root.ink;
+            ink-hover: root.ink.with-alpha(0.7);
+            clicked(i) => {
+                if root.big { App.fullscreen = false; }
+                App.open-current-artist(i);
+            }
+        }
+        artists-plain := ClassicLabel {
+            visible: App.artist-list.length == 0;
+            x: root.text-x;
+            y: 26px;
+            width: min(self.preferred-width, parent.limit);
+            height: 16px;
+            text: App.artists;
+            overflow: elide;
+            font-family: Classic.font;
+            font-size: 12px;
+            font-weight: 600;
+            color: root.ink.with-alpha(self.has-hover ? 0.7 : 1);
+            clicked => {
+                if root.big { App.fullscreen = false; }
+                App.open-current-artist(0);
+            }
+        }
+        PlayerButton {
+            x: root.text-x + parent.text-w + 16px;
+            y: 0;
+            icon: App.liked ? CIcons.liked : CIcons.like;
+            icon-size: root.react-icon;
+            tip: App.liked ? T.t("Удалить из фонотеки") : T.t("Нравится");
+            ink: App.liked ? Classic.liked : root.ink;
+            clicked => { App.like(); }
+        }
+        PlayerButton {
+            x: root.text-x + parent.text-w + 16px + root.step;
+            y: 0;
+            icon: App.disliked ? CIcons.disliked : CIcons.dislike;
+            icon-size: root.react-icon;
+            tip: T.t("Не нравится");
+            ink: App.disliked ? #ff0000 : root.ink;
+            clicked => { App.dislike(); }
+        }
+        more := PlayerButton {
+            x: root.text-x + parent.text-w + 16px + 2 * root.step;
+            y: 0;
+            icon: CIcons.more;
+            icon-size: root.btn-icon;
+            ink: root.ink;
+            clicked => { App.open-track-menu(more.absolute-position.x + 25px, more.absolute-position.y); }
+        }
+    }
+
+    if on && !App.is-wave: PlayerButton {
+        x: root.width - (root.big ? 208.8px : 227.2px);
+        y: root.row-y;
+        ink: root.ink;
+        icon: CIcons.queue;
+        icon-size: root.btn-icon;
+        tip: T.t("Очередь прослушивания");
+        checked: Classic.queue-open && !root.big;
+        clicked => {
+            Classic.queue-open = root.big || !Classic.queue-open;
+            App.fullscreen = false;
+        }
+    }
+    PlayerButton {
+        x: root.width - (root.big ? 154.4px : 174.4px);
+        y: root.row-y;
+        ink: root.ink;
+        icon: CIcons.volume(App.volume);
+        icon-size: root.btn-icon;
+        checked: Classic.volume-open;
+        clicked => { Classic.volume-open = !Classic.volume-open; }
+        scrolled(d) => { App.set-volume(max(0, min(1, App.volume + (d > 0 ? 0.05 : -0.05)))); }
+    }
+    PlayerButton {
+        x: root.width - (root.big ? 100px : 121.6px);
+        y: root.row-y;
+        ink: root.ink;
+        icon: CIcons.mini;
+        icon-size: root.btn-icon;
+        tip: T.t("Открыть поверх всех окон");
+        enabled: on;
+        clicked => { App.toggle-mini(); }
+    }
+    if !root.big: PlayerButton {
+        x: root.width - 68.8px;
+        y: root.row-y;
+        icon: CIcons.fullscreen;
+        icon-size: root.btn-icon;
+        tip: T.t("Развернуть");
+        enabled: on;
+        clicked => { App.open-fullscreen(0); }
+    }
+
+    seek-ta := TouchArea {
+        x: root.rail-x;
+        y: root.rail-y - 4px;
+        width: root.rail-w;
+        height: 12px;
+        enabled: on;
+        mouse-cursor: MouseCursor.pointer;
+        pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                root.drag-progress = max(0, min(1, self.mouse-x / root.rail-w));
+            }
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.up && root.drag-progress >= 0 {
+                App.seek(root.drag-progress * App.duration);
+                root.drag-progress = -1;
+            }
+            if e.kind == PointerEventKind.cancel { root.drag-progress = -1; }
+        }
+        moved => {
+            if self.pressed {
+                root.drag-progress = max(0, min(1, self.mouse-x / root.rail-w));
+            }
+        }
+    }
+}
+
+// Всплывающая панель звука (MiniPlayerAudioSettingsFlyout): эквалайзер, качество, громкость, ползунок 80.
+export component ClassicVolume inherits Rectangle {
+    width: 254px;
+    height: 50px;
+    background: Classic.popup-bg;
+    TouchArea { }
+    PlayerButton {
+        x: 0;
+        y: 0;
+        icon: CIcons.equalizer;
+        checked: App.eq-on;
+        clicked => {
+            Classic.volume-open = false;
+            App.eq-open = true;
+        }
+    }
+    PlayerButton {
+        x: 52.8px;
+        y: 0;
+        checked: App.quality >= 2;
+        clicked => { App.set-quality(App.quality >= 2 ? 1 : 2); }
+        Rectangle {
+            width: 34px;
+            height: 20px;
+            border-radius: 10px;
+            border-width: 1.2px;
+            border-color: Classic.player-fg;
+            ClassicLabel {
+                text: "HQ";
+                font-family: Classic.font;
+                font-size: 11px;
+                font-weight: 600;
+                letter-spacing: 1px;
+                color: Classic.player-fg;
+            }
+        }
+    }
+    PlayerButton {
+        x: 105.6px;
+        y: 0;
+        icon: CIcons.volume(App.volume);
+        clicked => { App.toggle-mute(); }
+    }
+    Rectangle {
+        x: 160.8px;
+        width: 80px;
+        Rectangle {
+            height: 2px;
+            background: Classic.player-fg.with-alpha(0.3);
+            Rectangle {
+                x: 0;
+                width: parent.width * App.volume;
+                background: Classic.player-fg;
+            }
+        }
+        Rectangle {
+            x: (parent.width - 2px) * App.volume + 1px - self.width / 2;
+            width: volume-ta.has-hover ? 12px : 3px;
+            height: self.width;
+            border-radius: self.width / 2;
+            background: Classic.player-fg;
+        }
+        volume-ta := TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            pointer-event(e) => {
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                    App.set-volume(max(0, min(1, self.mouse-x / self.width)));
+                }
+            }
+            moved => {
+                if self.pressed {
+                    App.set-volume(max(0, min(1, self.mouse-x / self.width)));
+                }
+            }
+            scroll-event(e) => {
+                App.set-volume(max(0, min(1, App.volume + (e.delta-y > 0 ? 0.05 : -0.05))));
+                accept
+            }
+        }
+    }
+}
+
+// Строка поиска поверх страницы: лупа, поле и черта снизу (SearchUserControl).
+export component ClassicSearchBar inherits Rectangle {
+    // На тёмной шапке цвета одинаковы в обеих темах.
+    in property <bool> over;
+    property <color> ink: over ? #ffffff : Classic.fg;
+    property <length> content-w: min(1280px, self.width - 64px);
+    out property <bool> focused: field.has-focus;
+    property <int> tick: App.search-focus;
+    changed tick => { field.focus(); }
+    height: 48px;
+    Rectangle {
+        x: (root.width - root.content-w) / 2;
+        width: root.content-w;
+        TouchArea {
+            mouse-cursor: MouseCursor.text;
+            clicked => { field.focus(); }
+        }
+        Icon {
+            x: 11px;
+            size: 20px;
+            source: CIcons.search;
+            colorize: root.ink.with-alpha(0.8);
+        }
+        if App.search-text == "": ClassicLabel {
+            x: 42px;
+            text: T.t("Поиск");
+            vertical-alignment: center;
+            font-family: Classic.font;
+            font-size: 14px;
+            color: root.ink.with-alpha(0.8);
+        }
+        field := Field {
+            x: 42px;
+            width: parent.width - 92px;
+            text <=> App.search-text;
+            font-family: Classic.font;
+            font-size: 15px;
+            color: root.ink;
+            vertical-alignment: center;
+            edited => { App.search-typed(self.text); }
+            accepted => { App.search-submit(self.text); }
+            escape => { App.search-dismiss(); }
+        }
+        if App.search-text != "": Rectangle {
+            x: parent.width - 45.6px;
+            width: 45.6px;
+            Icon {
+                size: 14px;
+                source: CIcons.close;
+                colorize: root.ink;
+            }
+            TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => {
+                    App.search-text = "";
+                    App.search-typed("");
+                }
+            }
+        }
+        Rectangle {
+            y: parent.height - 2px;
+            height: 2px;
+            background: field.has-focus ? root.ink.with-alpha(0.6) : root.over ? #ffffff4c : Classic.dark ? #ffffff26 : #e5e5e5;
+        }
+    }
+}
+
+// Подсказки поиска: размытая страница под списком, лучший результат и строки по 40.
+export component ClassicSuggest inherits Rectangle {
+    property <length> content-w: min(1280px, self.width - 64px);
+    background: Classic.popup-bg;
+    TouchArea { clicked => { App.search-dismiss(); } }
+    flick := Flickable {
+        mouse-drag-pan-enabled: false;
+        y: Classic.top;
+        height: parent.height - Classic.top;
+        content-height: 88px + App.suggest-texts.length * 40px + 20px;
+        Rectangle {
+            x: (root.width - root.content-w) / 2;
+            width: root.content-w;
+            if App.suggest-best.title != "": Rectangle {
+                x: 0;
+                y: 22px;
+                width: min(parent.width, best-text.x + max(best-text.preferred-width, best-sub.preferred-width) + 12px);
+                height: 42px;
+                Cover {
+                    x: 0;
+                    width: 40px;
+                    height: 40px;
+                    radius: App.suggest-best.round ? 20px : 4px;
+                    source: App.suggest-best.cover;
+                }
+                best-text := ClassicLabel {
+                    x: 52.8px;
+                    y: 0;
+                    text: App.suggest-best.title;
+                    font-family: Classic.font;
+                    font-size: 16px;
+                    color: Classic.fg;
+                }
+                best-sub := ClassicLabel {
+                    x: 52.8px;
+                    y: 23px;
+                    text: App.suggest-best.subtitle;
+                    font-family: Classic.font;
+                    font-size: 12px;
+                    color: Classic.gray;
+                }
+                TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => { App.open-best(); }
+                }
+            }
+            for s[i] in App.suggest-texts: Rectangle {
+                x: 0;
+                y: 88px + i * 40px;
+                height: 40px;
+                ClassicLabel {
+                    x: 0;
+                    width: parent.width;
+                    text: s;
+                    overflow: elide;
+                    vertical-alignment: center;
+                    font-family: Classic.font;
+                    font-size: 16px;
+                    color: Classic.fg.with-alpha(row-ta.has-hover ? 0.7 : 1);
+                }
+                row-ta := TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => {
+                        App.search-text = s;
+                        App.search-submit(s);
+                    }
+                }
+            }
+        }
+    }
+    ScrollBar {
+        y: Classic.top;
+        height: parent.height - Classic.top;
+        content-y <=> flick.content-y;
+        content-height: flick.content-height;
+    }
+}
+
+// Каркас окна: строка заголовка 32, гамбургер 48, меню слева 252 (свёрнутое 48),
+// мини-плеер на всю ширину снизу. Страницы рисует AppWindow поверх области контента.
+export component ClassicShell inherits Rectangle {
+    property <length> pane-w: App.nav-collapsed ? Classic.pane-compact : Classic.pane-wide;
+    property <bool> compact: App.nav-collapsed;
+    property <bool> back: App.can-back || Classic.page-open;
+    property <length> main-h: self.height - Classic.player-h;
+
+    function go(page: Page) {
+        Classic.close-pages();
+        Classic.tracks-page = false;
+        App.navigate(page);
+    }
+
+    Rectangle {
+        x: pane-w;
+        y: 0;
+        width: parent.width - self.x;
+        height: main-h;
+        background: Classic.page-bg;
+    }
+
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: pane-w;
+        height: main-h;
+        background: Classic.pane-bg;
+        clip: true;
+
+        // Строка заголовка: значок 20 или «Назад» в колонке 48 и название 12.
+        if !root.back && Classic.hdr > 0: Image {
+            x: 14px;
+            y: 6px;
+            width: 20px;
+            height: 20px;
+            source: Classic.dark ? Icons.logo-mark-dark : Icons.logo-mark;
+        }
+        if root.back: Rectangle {
+            x: 0;
+            y: Classic.hdr > 0 ? 0px : 48px;
+            width: Classic.pane-compact;
+            height: Classic.hdr > 0 ? 32px : 40px;
+            background: back-ta.has-hover ? Classic.pane-hover : transparent;
+            Icon {
+                size: 12px;
+                source: CIcons.back;
+                colorize: Classic.pane-fg;
+            }
+            back-ta := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { App.go-back(); }
+            }
+        }
+        if !compact && Classic.hdr > 0: Text {
+            x: 60px;
+            y: 0;
+            height: 32px;
+            text: App.app-name;
+            vertical-alignment: center;
+            font-family: Classic.font;
+            font-size: 12px;
+            color: Classic.pane-fg;
+        }
+
+        // Гамбургер: три черты 20×1.
+        Rectangle {
+            x: 0;
+            y: Classic.hdr;
+            width: 48px;
+            height: 48px;
+            background: burger-ta.has-hover ? Classic.pane-hover : transparent;
+            for i in 3: Rectangle {
+                x: 14px;
+                y: 19.5px + i * 5.5px;
+                width: 20px;
+                height: 1.6px;
+                background: Classic.pane-fg;
+            }
+            burger-ta := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { App.toggle-navbar(); }
+            }
+        }
+
+        VerticalLayout {
+            x: 0;
+            y: Classic.hdr > 0 ? 92px : root.back ? 96px : 60px;
+            width: parent.width;
+            alignment: start;
+            if !App.hide-nav-trends: NavItem {
+                compact: root.compact;
+                icon: CIcons.main;
+                text: T.t("Главное");
+                selected: !Classic.profile-open && (App.page == Page.trends || App.page == Page.landing);
+                clicked => { root.go(Page.trends); }
+            }
+            NavItem {
+                compact: root.compact;
+                icon: CIcons.radio;
+                text: T.t("Радио");
+                selected: !Classic.page-open && App.page == Page.wave;
+                clicked => { root.go(Page.wave); }
+            }
+            if !App.hide-nav-nonmusic: NavItem {
+                compact: root.compact;
+                icon: CIcons.books;
+                text: T.t("Подкасты и книги");
+                selected: !Classic.page-open && App.page == Page.nonmusic;
+                clicked => { root.go(Page.nonmusic); }
+            }
+            Rectangle {
+                height: 80px;
+                if !compact: Text {
+                    x: 10px;
+                    y: 50.4px;
+                    text: T.t("Моя музыка").to-uppercase();
+                    font-family: Classic.font;
+                    font-size: 14px;
+                    font-weight: 600;
+                    color: Classic.pane-fg;
+                }
+            }
+            NavItem {
+                compact: root.compact;
+                icon: CIcons.tracks;
+                text: T.t("Треки");
+                selected: !Classic.page-open && App.page == Page.list && App.list-kind == "likes" && Classic.tracks-page;
+                clicked => {
+                    Classic.close-pages();
+                    Classic.tracks-page = true;
+                    App.open-likes();
+                }
+            }
+            NavItem {
+                compact: root.compact;
+                icon: CIcons.albums;
+                text: T.t("Альбомы");
+                selected: !Classic.page-open && App.page == Page.collection && Classic.section == "albums";
+                clicked => {
+                    Classic.section = "albums";
+                    root.go(Page.collection);
+                }
+            }
+            NavItem {
+                compact: root.compact;
+                icon: CIcons.artists;
+                text: T.t("Исполнители");
+                selected: !Classic.page-open && App.page == Page.artists;
+                clicked => { root.go(Page.artists); }
+            }
+            NavItem {
+                compact: root.compact;
+                icon: CIcons.playlists;
+                text: T.t("Плейлисты");
+                selected: !Classic.page-open && App.page == Page.collection && Classic.section == "playlists";
+                clicked => {
+                    Classic.section = "playlists";
+                    root.go(Page.collection);
+                }
+            }
+        }
+
+        NavItem {
+            y: parent.height - 120px;
+            width: parent.width;
+            compact: root.compact;
+            icon: CIcons.settings;
+            text: T.t("Настройки");
+            selected: !Classic.page-open && App.page == Page.settings;
+            clicked => { root.go(Page.settings); }
+        }
+        NavItem {
+            y: parent.height - 72px;
+            width: parent.width;
+            compact: root.compact;
+            face: true;
+            icon: App.avatar;
+            text: App.login;
+            selected: Classic.profile-open;
+            clicked => {
+                Classic.close-pages();
+                Classic.profile-open = true;
+            }
+        }
+    }
+}

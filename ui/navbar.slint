@@ -2,7 +2,8 @@
 
 import { Theme } from "theme.slint";
 import { Icons, Icon, Cover } from "widgets.slint";
-import { T, App, Page } from "state.slint";
+import { T, App } from "state.slint";
+import { Page } from "models.slint";
 
 component NavLink inherits Rectangle {
     in property <image> icon;
@@ -99,6 +100,7 @@ export component Navbar inherits TouchArea {
     }
 
     pins := Flickable {
+        mouse-drag-pan-enabled: false;
         x: 0;
         y: nav-links.y + nav-links.height + 24px;
         width: parent.width;

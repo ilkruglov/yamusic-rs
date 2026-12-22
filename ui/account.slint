@@ -1,7 +1,7 @@
 // Меню профиля (в стиле Яндекс ID), страница настроек и экран входа по коду.
 
 import { Theme } from "theme.slint";
-import { Icons, Icon, Cover, NavCircle, PillButton, ScrollBar } from "widgets.slint";
+import { Icons, Icon, Cover, NavCircle, PillButton, ScrollBar, Label } from "widgets.slint";
 import { T, App } from "state.slint";
 import { ComboBox } from "std-widgets.slint";
 
@@ -19,7 +19,7 @@ component IdRow inherits Rectangle {
     background: ta.has-hover || active ? (Theme.dark ? #fafaff24 : #b4b8cc42) : transparent;
     animate background { duration: App.motion ? 150ms : 0ms; }
     Image { x: 16px; width: 24px; height: 24px; source: icon; colorize: ink; }
-    Text {
+    Label {
         x: 56px;
         text: root.text;
         vertical-alignment: center;
@@ -45,14 +45,14 @@ component PickRow inherits Rectangle {
     background: selected || ta.has-hover ? (Theme.dark ? #fafaff1a : #b4b8cc33) : transparent;
     animate background { duration: App.motion ? 150ms : 0ms; }
     if code == "": Image { x: 20px; width: 24px; height: 24px; source: icon; colorize: ink; }
-    if code != "": Text {
+    if code != "": Label {
         x: 20px;
         text: code;
         vertical-alignment: center;
         font-size: 16px;
         color: #8f8fa3;
     }
-    Text {
+    Label {
         x: code == "" ? 56px : 50px;
         text: root.text;
         vertical-alignment: center;
@@ -137,7 +137,7 @@ export component AccountMenu inherits Rectangle {
 
         // Вместо «Войдите в аккаунт» — сам аккаунт.
         Cover { x: 24px; y: 72px; width: 48px; height: 48px; round: true; source: App.avatar; }
-        Text {
+        Label {
             x: 84px;
             y: 72px;
             width: 204px;
@@ -149,7 +149,7 @@ export component AccountMenu inherits Rectangle {
             font-weight: 500;
             color: ink;
         }
-        if App.plus: Text {
+        if App.plus: Label {
             x: 84px;
             y: 100px;
             text: T.t("Яндекс Плюс");
@@ -236,7 +236,7 @@ component SettingItem inherits Rectangle {
     callback clicked;
     height: toggle ? (desc != "" ? 42px : 24px) : (desc != "" ? 54px : 32px);
     property <length> ty: toggle ? 0px : 4px;
-    Text {
+    Label {
         x: 0;
         y: ty;
         width: parent.width - 60px;
@@ -247,7 +247,7 @@ component SettingItem inherits Rectangle {
         font-weight: 700;
         color: Theme.controls-color-primary-text-enabled-variant;
     }
-    if desc != "": Text {
+    if desc != "": Label {
         x: 0;
         y: ty + (toggle ? 24px : 28px);
         width: parent.width - 40px;
@@ -263,6 +263,74 @@ component SettingItem inherits Rectangle {
     TouchArea {
         mouse-cursor: MouseCursor.pointer;
         clicked => { root.clicked(); }
+    }
+}
+
+// Ползунок длины кроссфейда в целых секундах.
+component SecondsSlider inherits Rectangle {
+    in property <int> value;
+    in property <int> min-value: 1;
+    in property <int> max-value: 10;
+    callback changed(int);
+    height: 24px;
+    property <length> track: root.width - 48px;
+    property <float> k: (value - min-value) / (max-value - min-value);
+    function pick(x: length) {
+        let v = round(min-value + clamp((x - 8px) / (track - 16px), 0, 1) * (max-value - min-value));
+        if v != root.value {
+            root.changed(v);
+        }
+    }
+    Rectangle {
+        x: 8px;
+        y: 10px;
+        width: track - 16px;
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.controls-color-primary-default-disabled;
+    }
+    Rectangle {
+        x: 8px;
+        y: 10px;
+        width: (track - 16px) * k;
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.controls-color-primary-default-enabled;
+    }
+    Rectangle {
+        x: (track - 16px) * k;
+        y: 4px;
+        width: 16px;
+        height: 16px;
+        border-radius: 8px;
+        border-width: 1.5px;
+        border-color: Theme.controls-color-primary-default-enabled;
+        background: Theme.background-color-secondary-enabled-blur;
+    }
+    TouchArea {
+        width: track;
+        mouse-cursor: MouseCursor.pointer;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                root.pick(self.mouse-x);
+            }
+        }
+        moved => {
+            if self.pressed {
+                root.pick(self.mouse-x);
+            }
+        }
+    }
+    Label {
+        x: track;
+        width: 48px;
+        height: 24px;
+        text: value + " " + T.t("с");
+        horizontal-alignment: right;
+        vertical-alignment: center;
+        font-size: 14px;
+        font-weight: 500;
+        color: Theme.controls-color-primary-text-enabled-variant;
     }
 }
 
@@ -284,7 +352,7 @@ component ModeOption inherits Rectangle {
         border-color: Theme.controls-color-primary-text-enabled;
         if selected: Rectangle { width: 8px; height: 8px; border-radius: 4px; background: #000000; }
     }
-    Text {
+    Label {
         x: 32px;
         y: 0;
         width: parent.width - 32px;
@@ -295,7 +363,7 @@ component ModeOption inherits Rectangle {
         font-weight: 700;
         color: Theme.controls-color-primary-text-enabled-variant;
     }
-    Text {
+    Label {
         x: 32px;
         y: 24px;
         width: parent.width - 32px;
@@ -327,7 +395,7 @@ component DonateCard inherits Rectangle {
         source: Icons.liked-m;
         colorize: #fff;
     }
-    Text {
+    Label {
         x: 68px;
         y: 22px;
         width: button.x - self.x - 12px;
@@ -336,7 +404,7 @@ component DonateCard inherits Rectangle {
         font-weight: 700;
         color: #fff;
     }
-    Text {
+    Label {
         x: 68px;
         y: 46px;
         width: button.x - self.x - 12px;
@@ -353,7 +421,7 @@ component DonateCard inherits Rectangle {
         height: 36px;
         border-radius: 18px;
         background: #fff;
-        label := Text {
+        label := Label {
             x: 16px;
             y: (parent.height - self.height) / 2;
             text: T.t("Поддержать");
@@ -384,6 +452,7 @@ component DonateCard inherits Rectangle {
 
 export component SettingsPage inherits Rectangle {
     flick := Flickable {
+        mouse-drag-pan-enabled: false;
         content-height: list.y + list.preferred-height + 40px;
         if App.can-back: NavCircle {
             x: 24px;
@@ -391,7 +460,7 @@ export component SettingsPage inherits Rectangle {
             icon: Icons.arrow-left-small;
             clicked => { App.go-back(); }
         }
-        Text {
+        Label {
             x: App.can-back ? 72px : 24px;
             y: 24px;
             height: 32px;
@@ -416,7 +485,7 @@ export component SettingsPage inherits Rectangle {
             SettingItem { title: T.t("Горячие клавиши"); clicked => { App.shortcuts-open = true; } }
             VerticalLayout {
                 spacing: 16px;
-                Text {
+                Label {
                     text: T.t("Разделы боковой панели");
                     font-size: 16px;
                     font-weight: 700;
@@ -445,6 +514,12 @@ export component SettingsPage inherits Rectangle {
                     current-index <=> App.audio-output-index;
                     selected => { App.select-audio-output(output.current-index); }
                 }
+                if App.audio-output-index > 0: SettingItem {
+                    title: T.t("Ограничивать пики ASIO");
+                    toggle: true;
+                    on: App.asio-limit;
+                    clicked => { App.setting("asio-limit"); }
+                }
                 if App.audio-output-pending || App.audio-outputs.length == 1: Text {
                     text: App.audio-output-pending ? T.t("Переключаем аудиовыход…")
                         : T.t("ASIO-драйверы не найдены");
@@ -455,7 +530,7 @@ export component SettingsPage inherits Rectangle {
             }
             VerticalLayout {
                 spacing: 16px;
-                Text {
+                Label {
                     height: 24px;
                     text: T.t("Режим работы");
                     vertical-alignment: center;
@@ -476,6 +551,36 @@ export component SettingsPage inherits Rectangle {
                     clicked => { App.setting("mode:lite"); }
                 }
             }
+            VerticalLayout {
+                spacing: 16px;
+                Label {
+                    height: 24px;
+                    text: T.t("Интерфейс");
+                    vertical-alignment: center;
+                    font-size: 16px;
+                    font-weight: 700;
+                    color: Theme.controls-color-primary-text-enabled-variant;
+                }
+                ModeOption {
+                    title: T.t("Современный");
+                    desc: T.t("Как в приложении для компьютера");
+                    selected: !App.classic;
+                    clicked => { App.setting("skin:modern"); }
+                }
+                ModeOption {
+                    title: T.t("Классический");
+                    desc: T.t("Как в старом приложении из Microsoft Store");
+                    selected: App.classic;
+                    clicked => { App.setting("skin:classic"); }
+                }
+                SettingItem {
+                    title: T.t("Системная рамка окна");
+                    desc: T.t("Оформление окна как в системе");
+                    toggle: true;
+                    on: App.system-frame;
+                    clicked => { App.setting("system-frame"); }
+                }
+            }
             SettingItem {
                 title: T.t("Движение волны");
                 desc: T.t("Пятно «Моей волны» откликается на музыку. Нагружает процессор");
@@ -490,12 +595,19 @@ export component SettingsPage inherits Rectangle {
                 on: App.log-volume;
                 clicked => { App.setting("log-volume"); }
             }
-            SettingItem {
-                title: T.t("Плавный переход между треками");
-                desc: T.t("Конец трека затихает, а следующий звучит поверх него");
-                toggle: true;
-                on: App.crossfade;
-                clicked => { App.setting("crossfade"); }
+            VerticalLayout {
+                spacing: 8px;
+                SettingItem {
+                    title: T.t("Плавный переход между треками");
+                    desc: T.t("Конец трека затихает, а следующий звучит поверх него");
+                    toggle: true;
+                    on: App.crossfade;
+                    clicked => { App.setting("crossfade"); }
+                }
+                if App.crossfade: SecondsSlider {
+                    value: App.crossfade-secs;
+                    changed(v) => { App.setting("crossfade:" + v); }
+                }
             }
             SettingItem {
                 title: T.t("Папка для скачивания");
@@ -532,7 +644,7 @@ export component SettingsPage inherits Rectangle {
                 }
                 // Частая причина «у меня видно, у друзей нет» — выключенная настройка Discord,
                 // а не приложение: подсказываем, где её включить.
-                if App.discord-on: Text {
+                if App.discord-on: Label {
                     text: T.t("Если статус не видят другие, включите «Делиться активностью» в настройках Discord");
                     wrap: word-wrap;
                     font-size: 12px;
@@ -617,7 +729,7 @@ export component LoginScreen inherits Rectangle {
             }
         }
         Rectangle { height: 32px; }
-        Text {
+        Label {
             text: T.t("Войдите в Яндекс Музыку");
             horizontal-alignment: center;
             font-family: App.headline-font;
@@ -626,7 +738,7 @@ export component LoginScreen inherits Rectangle {
             color: root.ink;
         }
         Rectangle { height: 12px; }
-        Text {
+        Label {
             text: App.login-code == "" ? T.t("Нужен аккаунт Яндекса. Код для входа появится через пару секунд")
                 : T.t("Откройте ya.ru/device в браузере на компьютере или телефоне и введите код");
             wrap: word-wrap;
@@ -640,7 +752,7 @@ export component LoginScreen inherits Rectangle {
             height: 96px;
             border-radius: Theme.radius-size-xl;
             background: Theme.controls-color-secondary-default-enabled;
-            if App.login-code == "" && App.login-error == "": Text {
+            if App.login-code == "" && App.login-error == "": Label {
                 text: "• • •";
                 font-size: 32px;
                 font-weight: 700;
@@ -651,7 +763,7 @@ export component LoginScreen inherits Rectangle {
                 spacing: 6px;
                 for ch in App.login-code-chars: Rectangle {
                     width: 40px;
-                    Text {
+                    Label {
                         text: ch;
                         font-family: App.headline-font;
                         font-size: 44px;
@@ -660,7 +772,7 @@ export component LoginScreen inherits Rectangle {
                     }
                 }
             }
-            if App.login-code == "" && App.login-error != "": Text {
+            if App.login-code == "" && App.login-error != "": Label {
                 x: 16px;
                 width: parent.width - 32px;
                 text: App.login-error;
@@ -691,7 +803,7 @@ export component LoginScreen inherits Rectangle {
             }
         }
         Rectangle { height: 20px; }
-        if App.login-code != "": Text {
+        if App.login-code != "": Label {
             text: T.t("Ждём подтверждения. Код действует 5 минут");
             horizontal-alignment: center;
             font-size: Theme.font-size-label-s;
@@ -701,7 +813,7 @@ export component LoginScreen inherits Rectangle {
     }
 
     // Чтобы было видно, что это не официальное приложение: то же имя Яндекс покажет на ya.ru/device.
-    Text {
+    Label {
         y: parent.height - self.height - 24px;
         width: parent.width;
         text: App.app-name + " · неофициальный клиент";

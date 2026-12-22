@@ -1,0 +1,477 @@
+import { ComboBox } from "std-widgets.slint";
+// Классические «Настройки» (SettingsPage) и «Профиль» (AccountPage): элементы управления Windows 10.
+
+import { Cover, Icon, ScrollBar } from "widgets.slint";
+import { App, T } from "state.slint";
+import { Classic, ClassicLabel, CIcons, Combo, PageTitle } from "classic_base.slint";
+
+component Heading inherits ClassicLabel {
+    font-family: Classic.font;
+    font-size: 19px;
+    color: Classic.fg;
+}
+
+component Note inherits ClassicLabel {
+    width: 258px;
+    wrap: word-wrap;
+    font-family: Classic.font;
+    font-size: 14px;
+    color: Classic.sub;
+}
+
+// RadioButton: круг 20, строка 32.
+component RadioOption inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected;
+    callback clicked;
+    height: 32px;
+    Rectangle {
+        x: 0;
+        width: 20px;
+        height: 20px;
+        border-radius: 10px;
+        border-width: root.selected ? 0px : 1px;
+        border-color: Classic.fg.with-alpha(0.8);
+        background: root.selected ? Classic.indicator : transparent;
+        if root.selected: Rectangle {
+            width: 10px;
+            height: 10px;
+            border-radius: 5px;
+            background: #ffffff;
+        }
+    }
+    label := ClassicLabel {
+        x: 28px;
+        text: root.text;
+        font-family: Classic.font;
+        font-size: 14px;
+        color: Classic.fg;
+    }
+    TouchArea {
+        x: 0;
+        width: 36px + label.preferred-width;
+        clicked => { root.clicked(); }
+    }
+}
+
+// CheckBox Windows 10: квадрат 20 и подпись.
+component CheckOption inherits Rectangle {
+    in property <string> text;
+    in property <bool> checked;
+    callback clicked;
+    height: 32px;
+    Rectangle {
+        x: 0;
+        y: (parent.height - self.height) / 2;
+        width: 20px;
+        height: 20px;
+        border-width: root.checked ? 0px : 1px;
+        border-color: Classic.fg.with-alpha(0.8);
+        background: root.checked ? Classic.indicator : transparent;
+        if root.checked: Icon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            size: 14px;
+            source: CIcons.check;
+            colorize: #ffffff;
+        }
+    }
+    label := ClassicLabel {
+        x: 28px;
+        height: parent.height;
+        text: root.text;
+        vertical-alignment: center;
+        font-family: Classic.font;
+        font-size: 14px;
+        color: Classic.fg;
+    }
+    TouchArea {
+        x: 0;
+        width: 36px + label.preferred-width;
+        clicked => { root.clicked(); }
+    }
+}
+
+// ToggleSwitch: дорожка 40×20 и подпись «Вкл.» / «Откл.».
+component Switch inherits Rectangle {
+    in property <bool> on;
+    callback clicked;
+    width: 90px;
+    height: 32px;
+    Rectangle {
+        x: 0;
+        width: 40px;
+        height: 20px;
+        border-radius: 10px;
+        border-width: root.on ? 0px : 1px;
+        border-color: Classic.fg.with-alpha(0.8);
+        background: root.on ? Classic.indicator : transparent;
+        Rectangle {
+            x: root.on ? 25px : 5px;
+            width: 10px;
+            height: 10px;
+            border-radius: 5px;
+            background: root.on ? #ffffff : Classic.fg.with-alpha(0.8);
+        }
+    }
+    ClassicLabel {
+        x: 52px;
+        text: root.on ? T.t("Вкл.") : T.t("Откл.");
+        font-family: Classic.font;
+        font-size: 14px;
+        color: Classic.fg;
+    }
+    TouchArea { clicked => { root.clicked(); } }
+}
+
+component SwitchItem inherits VerticalLayout {
+    in property <string> title;
+    in property <string> desc;
+    in property <bool> on;
+    callback clicked;
+    padding-bottom: 32px;
+    Heading { text: root.title; }
+    Rectangle { height: 10px; }
+    HorizontalLayout {
+        alignment: start;
+        Switch { on: root.on; clicked => { root.clicked(); } }
+    }
+    if root.desc != "": HorizontalLayout {
+        alignment: start;
+        padding-top: 10px;
+        Note { text: root.desc; }
+    }
+    @children
+}
+
+// Slider: дорожка 2, бегунок 8×24, справа значение в секундах.
+component SecondsSlider inherits Rectangle {
+    in property <int> value;
+    in property <int> min-value: 1;
+    in property <int> max-value: 10;
+    callback changed(int);
+    width: 258px;
+    height: 32px;
+    property <length> track: 210px;
+    property <float> k: (value - min-value) / (max-value - min-value);
+    function pick(x: length) {
+        let v = round(min-value + clamp((x - 4px) / (track - 8px), 0, 1) * (max-value - min-value));
+        if v != root.value {
+            root.changed(v);
+        }
+    }
+    Rectangle {
+        x: 0;
+        y: 15px;
+        width: track;
+        height: 2px;
+        background: Classic.dark ? #ffffff66 : #00000066;
+    }
+    Rectangle {
+        x: 0;
+        y: 15px;
+        width: 4px + (track - 8px) * k;
+        height: 2px;
+        background: Classic.indicator;
+    }
+    Rectangle {
+        x: (track - 8px) * k;
+        y: 4px;
+        width: 8px;
+        height: 24px;
+        border-radius: 4px;
+        background: ta.pressed ? (Classic.dark ? #767676 : #cccccc) : ta.has-hover ? Classic.fg : Classic.indicator;
+    }
+    ta := TouchArea {
+        x: 0;
+        width: track;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                root.pick(self.mouse-x);
+            }
+        }
+        moved => {
+            if self.pressed {
+                root.pick(self.mouse-x);
+            }
+        }
+    }
+    ClassicLabel {
+        x: track + 12px;
+        text: root.value + " " + T.t("с");
+        font-family: Classic.font;
+        font-size: 14px;
+        color: Classic.fg;
+    }
+}
+
+component RoundAction inherits HorizontalLayout {
+    in property <string> text;
+    callback clicked;
+    alignment: start;
+    Rectangle {
+        width: label.preferred-width + 40px;
+        height: 40px;
+        border-radius: 20px;
+        border-width: 1px;
+        border-color: ta.has-hover ? Classic.round-border-hover : Classic.round-border;
+        label := ClassicLabel {
+            text: root.text;
+            font-family: Classic.font;
+            font-size: 13px;
+            color: Classic.fg;
+        }
+        ta := TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => { root.clicked(); }
+        }
+    }
+}
+
+// ComboBox: рамка 32, список под ней.
+component LinkText inherits Rectangle {
+    in property <string> text;
+    callback clicked;
+    height: 44px;
+    label := ClassicLabel {
+        x: 0;
+        y: 0;
+        text: root.text;
+        font-family: Classic.font;
+        font-size: 14px;
+        color: Classic.indicator.with-alpha(self.has-hover ? 0.7 : 1);
+        clicked => { root.clicked(); }
+    }
+}
+
+export component ClassicSettings inherits Rectangle {
+    property <length> content-w: min(1280px, self.width - 64px);
+    property <length> left: round((self.width - content-w) / 2 / 1px) * 1px;
+    property <bool> narrow: content-w < 664px;
+    property <[string]> langs: ["ru", "en", "uz", "kk"];
+    flick := Flickable {
+        mouse-drag-pan-enabled: false;
+        width: root.width;
+        height: root.height;
+        content-height: body.y + body.preferred-height + 40px;
+        PageTitle {
+            x: root.left;
+            y: 41.6px;
+            width: root.content-w;
+            text: T.t("Настройки");
+        }
+        body := VerticalLayout {
+            x: root.left;
+            y: 183.2px;
+            width: root.content-w;
+            alignment: start;
+            Rectangle {
+                height: max(first.preferred-height, root.narrow ? second.y + second.preferred-height : second.preferred-height);
+                first := VerticalLayout {
+                    x: 0;
+                    y: 0;
+                    width: 372px;
+                    alignment: start;
+                    Heading { text: T.t("Интерфейс"); }
+                    Rectangle { height: 20px; }
+                    RadioOption { text: T.t("Современный"); selected: !App.classic; clicked => { App.setting("skin:modern"); } }
+                    Rectangle { height: 20px; }
+                    RadioOption { text: T.t("Классический"); selected: App.classic; clicked => { App.setting("skin:classic"); } }
+                    Rectangle { height: 20px; }
+                    CheckOption { text: T.t("Системная рамка окна"); checked: App.system-frame; clicked => { App.setting("system-frame"); } }
+                    Rectangle { height: 50px; }
+                    SwitchItem { title: T.t("Запускать при входе в систему"); on: App.autostart; clicked => { App.setting("autostart"); } }
+                    if App.asio-available: VerticalLayout {
+                        spacing: 8px;
+                        Heading { text: T.t("Аудиовыход"); }
+                        output := ComboBox {
+                            enabled: !App.audio-output-pending;
+                            model: App.audio-outputs;
+                            current-index <=> App.audio-output-index;
+                            selected => { App.select-audio-output(output.current-index); }
+                        }
+                        if App.audio-output-index > 0: SwitchItem {
+                            title: T.t("Ограничивать пики ASIO");
+                            on: App.asio-limit;
+                            clicked => { App.setting("asio-limit"); }
+                        }
+                    }
+                    SwitchItem { title: T.t("Высокое качество звука"); on: App.quality >= 2; clicked => { App.set-quality(App.quality >= 2 ? 1 : 2); } }
+                    SwitchItem {
+                        title: T.t("Логарифмическая громкость");
+                        desc: T.t("Громкость меняется ровнее на слух, тихие уровни настраиваются точнее");
+                        on: App.log-volume;
+                        clicked => { App.setting("log-volume"); }
+                    }
+                    SwitchItem {
+                        title: T.t("Плавный переход между треками");
+                        desc: T.t("Конец трека затихает, а следующий звучит поверх него");
+                        on: App.crossfade;
+                        clicked => { App.setting("crossfade"); }
+                        if App.crossfade: HorizontalLayout {
+                            alignment: start;
+                            padding-top: 10px;
+                            SecondsSlider {
+                                value: App.crossfade-secs;
+                                changed(v) => { App.setting("crossfade:" + v); }
+                            }
+                        }
+                    }
+                    SwitchItem {
+                        title: T.t("Меньше ИИ");
+                        desc: T.t("В рекомендациях будет реже встречаться музыка, созданная с помощью ИИ");
+                        on: App.less-ai;
+                        clicked => { App.setting("less-ai"); }
+                    }
+                    SwitchItem {
+                        title: T.t("Статус в Discord");
+                        desc: App.discord-on && App.discord-status != "" ? App.discord-status : T.t("Показывать в профиле Discord, что вы слушаете");
+                        on: App.discord-on;
+                        clicked => { App.setting("discord"); }
+                    }
+                    SwitchItem { title: T.t("Проверять обновления"); desc: App.update-status; on: App.check-updates; clicked => { App.setting("check-updates"); } }
+                    if App.update-install-supported: SwitchItem {
+                        title: T.t("Только уведомлять об обновлениях");
+                        on: App.update-notify-only;
+                        clicked => { App.setting("update-notify-only"); }
+                    }
+                }
+                second := VerticalLayout {
+                    x: root.narrow ? 0px : 392px;
+                    y: root.narrow ? first.preferred-height : 0px;
+                    width: 270px;
+                    alignment: start;
+                    Heading { text: T.t("Тема приложения"); }
+                    Rectangle { height: 20px; }
+                    RadioOption { text: T.t("Светлая"); selected: App.theme-mode == "light"; clicked => { App.account-action("theme:light"); } }
+                    Rectangle { height: 20px; }
+                    RadioOption { text: T.t("Тёмная"); selected: App.theme-mode == "dark"; clicked => { App.account-action("theme:dark"); } }
+                    Rectangle { height: 20px; }
+                    RadioOption {
+                        text: T.t("Из настроек системы");
+                        selected: App.theme-mode != "light" && App.theme-mode != "dark";
+                        clicked => { App.account-action("theme:system"); }
+                    }
+                    Rectangle { height: 50px; }
+                    if App.translations: VerticalLayout {
+                        Heading { text: T.t("Язык приложения"); }
+                        Rectangle { height: 16px; }
+                        Combo {
+                            id: "lang";
+                            options: ["Русский", "English", "O‘zbek", "Қазақша"];
+                            selected: App.lang == "en" ? 1 : App.lang == "uz" ? 2 : App.lang == "kk" ? 3 : 0;
+                        }
+                        Rectangle { height: 50px; }
+                    }
+                    Heading { text: T.t("Сохраненные треки"); }
+                    Rectangle { height: 16px; }
+                    RoundAction { text: T.t("Папка для скачивания"); clicked => { App.setting("download-dir"); } }
+                    Rectangle { height: 14px; }
+                    HorizontalLayout { alignment: start; Note { text: App.download-dir; } }
+                    Rectangle { height: 20px; }
+                    SwitchItem {
+                        title: T.t("Скачивать в FLAC");
+                        desc: T.t("Без потерь, если у трека есть такая версия. Если нет, скачается MP3");
+                        on: App.download-flac;
+                        clicked => { App.setting("download-flac"); }
+                    }
+                    SwitchItem { title: T.t("Анимации интерфейса"); on: App.motion; clicked => { App.setting(App.motion ? "mode:lite" : "mode:smooth"); } }
+                    RoundAction { text: T.t("Очистить память"); clicked => { App.setting("clear"); } }
+                }
+            }
+            Heading { text: T.t("О программе"); }
+            Rectangle { height: 16px; }
+            Rectangle {
+                height: 220px;
+                LinkText { x: 0px; y: 0px; width: 372px; text: T.t("Проверить обновления"); clicked => { App.setting("update-check"); } }
+                LinkText { x: 372px; y: 0px; width: 372px; text: T.t("Написать разработчикам"); clicked => { App.open-url(App.repository + "/issues"); } }
+                LinkText { x: 0px; y: 44px; width: 372px; text: T.t("Исходный код"); clicked => { App.open-url(App.repository); } }
+                LinkText { x: 372px; y: 44px; width: 372px; text: T.t("Лицензионное соглашение"); clicked => { App.open-url("https://yandex.ru/legal/music_mobile_agreement?lang=" + T.lang); } }
+                LinkText { x: 0px; y: 88px; width: 372px; text: T.t("Открыть страницу релизов"); clicked => { App.setting("releases"); } }
+                LinkText { x: 372px; y: 88px; width: 372px; text: T.t("Горячие клавиши"); clicked => { App.shortcuts-open = true; } }
+                LinkText { x: 0px; y: 132px; width: 372px; text: T.t("Помощь"); clicked => { App.open-url("https://yandex.ru/support/music/index.html?lang=" + T.lang); } }
+                LinkText { x: 372px; y: 132px; width: 372px; text: T.t("Правообладателям"); clicked => { App.open-url("https://yandex.ru/support/music/performers-and-copyright-holders.html?lang=" + T.lang); } }
+                LinkText { x: 0px; y: 176px; width: 372px; text: T.t("Чат с поддержкой"); clicked => { App.account-action("support"); } }
+                LinkText { x: 372px; y: 176px; width: 372px; text: T.t("Правила рекомендаций (РФ)"); clicked => { App.open-url("https://music.yandex.ru/legal/recommendations/ru/#music"); } }
+            }
+            ClassicLabel {
+                text: T.t("Неофициальный клиент Яндекс Музыки.") + " " + T.t("Сервис Яндекс Музыка может содержать информацию, не предназначенную для несовершеннолетних.");
+                wrap: word-wrap;
+                font-family: Classic.font;
+                font-size: 12px;
+                color: Classic.sub;
+            }
+            Rectangle { height: 16px; }
+            Rectangle { height: 1px; background: Classic.separator; }
+            Rectangle {
+                height: 48px;
+                ClassicLabel {
+                    x: 0;
+                    text: (T.t("Версия ") + App.version).to-uppercase();
+                    font-family: Classic.font;
+                    font-size: 14px;
+                    color: Classic.fg;
+                }
+            }
+        }
+    }
+    ScrollBar {
+        content-y <=> flick.content-y;
+        content-height: flick.content-height;
+    }
+}
+
+component ProfileLink inherits ClassicLabel {
+    font-size: 20px;
+    color: Classic.fg.with-alpha(self.has-hover ? 0.7 : 1);
+}
+
+export component ClassicProfile inherits Rectangle {
+    property <length> content-w: min(1280px, self.width - 64px);
+    property <length> left: round((self.width - content-w) / 2 / 1px) * 1px;
+    background: Classic.page-bg;
+    TouchArea { }
+    PageTitle {
+        x: root.left;
+        y: 41.6px;
+        width: root.content-w;
+        text: T.t("Профиль");
+    }
+    Cover {
+        x: root.left;
+        y: 184px;
+        width: 70px;
+        height: 70px;
+        round: true;
+        background: Classic.placeholder;
+        source: App.avatar;
+    }
+    name := ClassicLabel {
+        x: root.left + 82px;
+        y: 189px;
+        text: App.login;
+        font-family: Classic.font;
+        font-size: 18px;
+        color: Classic.fg;
+    }
+    if App.plus: ClassicLabel {
+        x: name.x + name.preferred-width + 10px;
+        y: 193px;
+        text: T.t("Плюс").to-uppercase();
+        font-family: Classic.font;
+        font-size: 12px;
+        font-weight: 700;
+        color: Classic.accent;
+    }
+    VerticalLayout {
+        x: root.left;
+        y: 261px;
+        width: root.content-w;
+        spacing: 15.2px;
+        alignment: start;
+        ProfileLink { text: App.plus ? T.t("Подписка Плюс активна") : T.t("Подписки Плюс нет"); }
+        ProfileLink { text: T.t("Управление аккаунтом"); clicked => { App.account-action("account"); } }
+        ProfileLink { text: T.t("Чат с поддержкой"); clicked => { App.account-action("support"); } }
+        ProfileLink { text: T.t("Выйти"); clicked => { App.setting("logout"); } }
+    }
+}

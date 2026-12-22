@@ -1,14 +1,16 @@
 // Исполнители из коллекции: топ месяца и понравившиеся.
 
 import { Theme } from "theme.slint";
-import { Icons, Icon, Cover, NavCircle, ScrollBar } from "widgets.slint";
-import { T, App, CardItem } from "state.slint";
+import { Icons, Icon, Cover, NavCircle, ScrollBar, Label } from "widgets.slint";
+import { T, App } from "state.slint";
+import { CardItem } from "models.slint";
 
 // «Исполнители» из коллекции: топ месяца (карточки от 228) и понравившиеся (от 178).
 export component MyArtistsPage inherits Rectangle {
     property <length> pad: 24px;
 
     flick := Flickable {
+        mouse-drag-pan-enabled: false;
         property <length> w: self.width - 2 * pad;
         property <int> tc: max(2, floor((w + 20px) / 248px));
         property <length> ts: (w - (tc - 1) * 24px) / tc;
@@ -27,7 +29,7 @@ export component MyArtistsPage inherits Rectangle {
             icon: Icons.arrow-left-small;
             clicked => { App.go-back(); }
         }
-        Text {
+        Label {
             x: App.can-back ? 72px : pad;
             y: 24px;
             height: 32px;
@@ -39,7 +41,7 @@ export component MyArtistsPage inherits Rectangle {
             color: Theme.controls-color-primary-text-enabled-variant;
         }
 
-        if App.top-artists.length > 0: Text {
+        if App.top-artists.length > 0: Label {
             x: pad;
             y: parent.top-y;
             height: 32px;
@@ -67,7 +69,7 @@ export component MyArtistsPage inherits Rectangle {
                 width: parent.width;
                 height: 20px;
                 alignment: center;
-                Text {
+                Label {
                     text: a.rank;
                     font-size: Theme.font-size-label-m;
                     font-weight: 700;
@@ -79,7 +81,7 @@ export component MyArtistsPage inherits Rectangle {
                     colorize: a.trend == 0 ? Theme.controls-color-primary-default-enabled : Theme.controls-color-primary-text-enabled;
                 }
             }
-            Text {
+            Label {
                 y: parent.width + 29px;
                 width: parent.width;
                 horizontal-alignment: center;
@@ -89,7 +91,7 @@ export component MyArtistsPage inherits Rectangle {
                 font-weight: 500;
                 color: Theme.controls-color-primary-text-enabled-variant;
             }
-            Text {
+            Label {
                 y: parent.width + 46px;
                 width: parent.width;
                 horizontal-alignment: center;
@@ -104,7 +106,7 @@ export component MyArtistsPage inherits Rectangle {
             }
         }
 
-        if App.my-artists.length > 0: Text {
+        if App.my-artists.length > 0: Label {
             x: pad;
             y: parent.liked-y + 24px;
             height: 32px;
@@ -134,7 +136,7 @@ export component MyArtistsPage inherits Rectangle {
                 round: true;
                 source: a.cover;
             }
-            Text {
+            Label {
                 y: parent.width + 9px;
                 width: parent.width;
                 horizontal-alignment: center;

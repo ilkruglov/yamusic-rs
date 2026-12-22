@@ -2,7 +2,7 @@
 
 import { Theme } from "theme.slint";
 import { App, T } from "state.slint";
-import { Icons, Icon } from "widgets.slint";
+import { Icons, Icon, Pic, PillButton, Label } from "widgets.slint";
 
 // Клавиша: `ShortcutsModal_button` — рамка 1 px, скругление xs, не уже 32 px. Нажатие ждёт
 // новую клавишу для этой ячейки.
@@ -17,7 +17,7 @@ component KeyCap inherits Rectangle {
     border-width: 1px;
     border-color: root.waiting ? Theme.controls-color-primary-default-enabled : ta.has-hover ? Theme.controls-color-primary-text-enabled-variant : Theme.controls-color-primary-text-enabled;
     background: Theme.controls-color-secondary-default-hovered;
-    label := Text {
+    label := Label {
         text: root.waiting ? "…" : root.text;
         font-size: 14px;
         color: Theme.controls-color-primary-text-enabled-variant;
@@ -39,7 +39,7 @@ component ShortcutRow inherits Rectangle {
     in property <[string]> keys;
     in property <int> item;
     height: 24px;
-    Text {
+    Label {
         x: 0;
         width: parent.width - keys-row.preferred-width - 16px;
         height: parent.height;
@@ -56,7 +56,7 @@ component ShortcutRow inherits Rectangle {
         spacing: Theme.spacer-size-xs;
         for k[i] in root.keys: HorizontalLayout {
             spacing: Theme.spacer-size-xs;
-            if i > 0: Text {
+            if i > 0: Label {
                 text: T.t("или");
                 font-size: 14px;
                 vertical-alignment: center;
@@ -84,7 +84,7 @@ export component ShortcutsModal inherits Rectangle {
     init => { App.shortcut-row = -1; }
     TouchArea { }
 
-    Text {
+    Label {
         x: Theme.spacer-size-l;
         y: Theme.spacer-size-xl;
         height: 32px;
@@ -104,7 +104,7 @@ export component ShortcutsModal inherits Rectangle {
         border-radius: 16px;
         background: reset-ta.has-hover ? Theme.controls-color-secondary-default-hovered : Theme.controls-color-secondary-default-enabled;
         animate background { duration: App.motion ? Theme.duration-transition : 0ms; easing: ease; }
-        reset-label := Text {
+        reset-label := Label {
             text: T.t("Сбросить");
             font-size: 14px;
             color: Theme.controls-color-primary-text-enabled-variant;
@@ -155,7 +155,7 @@ export component OverviewModal inherits Rectangle {
     clip: true;
     TouchArea { }
 
-    title := Text {
+    title := Label {
         x: Theme.spacer-size-l;
         y: Theme.spacer-size-xl;
         width: parent.width - 2 * Theme.spacer-size-l - 32px - Theme.spacer-size-xs;
@@ -183,12 +183,13 @@ export component OverviewModal inherits Rectangle {
         }
     }
     body := Flickable {
+        mouse-drag-pan-enabled: false;
         x: Theme.spacer-size-l;
         y: Theme.spacer-size-xl + 32px + (App.overview-title != "" ? Theme.spacer-size-xxxl : Theme.spacer-size-l);
         width: parent.width - 2 * Theme.spacer-size-l;
         height: parent.height - self.y - Theme.spacer-size-xl;
         content-height: msg.preferred-height;
-        msg := Text {
+        msg := Label {
             width: parent.width;
             text: App.overview-text;
             wrap: word-wrap;
@@ -204,7 +205,7 @@ component AboutLink inherits Rectangle {
     in property <string> text;
     in property <string> url;
     height: Theme.font-line-height-label-l;
-    label := Text {
+    label := Label {
         x: 0;
         width: min(root.width, self.preferred-width);
         height: parent.height;
@@ -241,7 +242,7 @@ export component AboutModal inherits Rectangle {
     clip: true;
     TouchArea { }
 
-    Text {
+    Label {
         x: Theme.spacer-size-l;
         y: Theme.spacer-size-xl;
         height: 32px;
@@ -268,6 +269,7 @@ export component AboutModal inherits Rectangle {
     }
 
     body := Flickable {
+        mouse-drag-pan-enabled: false;
         y: Theme.spacer-size-xl + 32px + Theme.spacer-size-xxxl;
         height: parent.height - self.y;
         content-height: col.preferred-height;
@@ -289,7 +291,7 @@ export component AboutModal inherits Rectangle {
                 height: note.preferred-height + 2 * Theme.spacer-size-l;
                 Rectangle { y: 0; height: 1px; background: Theme.outline-color-primary-disabled; }
                 Rectangle { y: parent.height - 1px; height: 1px; background: Theme.outline-color-primary-disabled; }
-                note := Text {
+                note := Label {
                     x: Theme.spacer-size-l;
                     width: parent.width - 2 * Theme.spacer-size-l;
                     text: T.t("Неофициальный клиент Яндекс Музыки.") + " " + T.t("Сервис Яндекс Музыка может содержать информацию, не предназначенную для несовершеннолетних.");
@@ -303,19 +305,83 @@ export component AboutModal inherits Rectangle {
             VerticalLayout {
                 padding-top: Theme.spacer-size-l;
                 spacing: Theme.spacer-size-xs;
-                Text {
+                Label {
                     text: App.app-name;
                     horizontal-alignment: center;
                     font-size: Theme.font-size-label-xs;
                     color: Theme.controls-color-primary-text-enabled;
                 }
-                Text {
+                Label {
                     text: T.t("Версия ") + App.version;
                     horizontal-alignment: center;
                     font-size: Theme.font-size-label-xs;
                     color: Theme.controls-color-primary-text-enabled;
                 }
             }
+        }
+    }
+}
+
+// «Моя волна на двоих» (`MultivibePromoModal`): картинка 174, заголовок, пояснение и «Скопировать ссылку».
+export component VibeInviteModal inherits Rectangle {
+    width: 430px;
+    height: col.preferred-height;
+    border-radius: 16px;
+    background: Theme.background-color-primary-enabled-popover;
+    border-width: 1px;
+    border-color: Theme.outline-color-primary-disabled;
+    drop-shadow-blur: 20px;
+    drop-shadow-offset-y: 1px;
+    drop-shadow-color: Theme.dark ? #0000007a : #0000003d;
+    clip: true;
+    TouchArea { }
+
+    col := VerticalLayout {
+        padding: Theme.spacer-size-l;
+        padding-top: Theme.spacer-size-xl;
+        padding-bottom: Theme.spacer-size-xl;
+        spacing: Theme.spacer-size-s;
+        alignment: start;
+        HorizontalLayout {
+            alignment: center;
+            Pic { width: 174px; height: 174px; source: App.vibe-invite-pic; }
+        }
+        Label {
+            text: T.t("Моя волна на двоих");
+            horizontal-alignment: center;
+            font-family: "YS Music Headline";
+            font-size: Theme.font-size-headline-xs;
+            font-weight: 700;
+            color: Theme.controls-color-primary-text-enabled-variant;
+        }
+        Label {
+            text: T.t("Поделитесь ссылкой и слушайте Мою волну, которая совместит ваши вкусы. Персональные рекомендации не изменятся");
+            horizontal-alignment: center;
+            wrap: word-wrap;
+            font-size: Theme.font-size-label-l;
+            color: Theme.controls-color-primary-text-enabled;
+        }
+        Rectangle { height: Theme.spacer-size-s; }
+        PillButton {
+            text: T.t("Скопировать ссылку");
+            primary: true;
+            clicked => {
+                App.vibe-invite-open = false;
+                App.create-vibe-room();
+            }
+        }
+    }
+    Rectangle {
+        x: parent.width - Theme.spacer-size-l - 32px;
+        y: Theme.spacer-size-l;
+        width: 32px;
+        height: 32px;
+        border-radius: 16px;
+        background: close-ta.has-hover ? Theme.controls-color-secondary-default-hovered : Theme.controls-color-secondary-default-enabled;
+        Icon { source: Icons.close-small; size: 20px; colorize: Theme.controls-color-primary-text-enabled-variant; }
+        close-ta := TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => { App.vibe-invite-open = false; }
         }
     }
 }

@@ -1,0 +1,350 @@
+// Классические плеер на весь экран (PlayerPage) и меню «три точки» (TrackContextMenu).
+
+import { Cover, Icon, ArtistLinks } from "widgets.slint";
+import { App, T } from "state.slint";
+import { MenuEntry, MenuIcon } from "models.slint";
+import { Classic, ClassicLabel, CIcons, BlurredCover } from "classic_base.slint";
+import { ClassicPlayer } from "classic.slint";
+
+// Всегда тёмный, в обеих темах.
+export component ClassicBigPlayer inherits Rectangle {
+    property <length> head: App.is-wave ? 83.2px : 0px;
+    property <length> area: root.height - head - 111.4px;
+    property <length> side: max(60px, min(432px, min(area - 74.2px, root.width - 24px)));
+    property <length> top: head + max(0px, (area - side - 74.2px) / 2);
+    background: #232323;
+    BlurredCover {
+        width: parent.width;
+        height: parent.height;
+        source: App.cover-big.width > 0 ? App.cover-big : App.cover;
+        shade: #222222c4;
+    }
+    TouchArea { }
+    FocusScope {
+        init => { self.focus(); }
+        key-pressed(e) => {
+            if e.text == Key.Escape {
+                App.fullscreen = false;
+                return accept;
+            }
+            reject
+        }
+    }
+
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: 48px;
+        height: 32px;
+        background: back-ta.has-hover ? #ffffff14 : transparent;
+        Icon { size: 12px; source: CIcons.back; colorize: #ffffff; }
+        back-ta := TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => { App.fullscreen = false; }
+        }
+    }
+    ClassicLabel {
+        x: 60px;
+        y: 0;
+        height: 32px;
+        text: App.app-name;
+        vertical-alignment: center;
+        font-family: Classic.font;
+        font-size: 12px;
+        color: #ffffff;
+    }
+
+    if App.is-wave: ClassicLabel {
+        y: 39.2px;
+        width: parent.width;
+        text: T.t("Сейчас играет радио").to-uppercase();
+        horizontal-alignment: center;
+        font-family: Classic.font;
+        font-size: 12px;
+        letter-spacing: 0.96px;
+        color: #ffffff99;
+    }
+    if App.is-wave: ClassicLabel {
+        y: 57.6px;
+        width: parent.width;
+        text: App.source-title;
+        horizontal-alignment: center;
+        overflow: elide;
+        font-family: Classic.font;
+        font-size: 20px;
+        font-weight: 700;
+        color: #ffffff;
+    }
+
+    Cover {
+        x: (root.width - root.side) / 2;
+        y: root.top;
+        width: root.side;
+        height: root.side;
+        radius: 8px;
+        background: #323232;
+        source: App.cover-big.width > 0 ? App.cover-big : App.cover;
+    }
+    Rectangle {
+        x: (root.width - self.width) / 2;
+        y: root.top + root.side + 12px;
+        width: min(432px, root.width - 24px);
+        height: 48px;
+        ClassicLabel {
+            x: 0;
+            y: 0;
+            width: min(self.preferred-width, parent.width - 52px);
+            text: App.title + (App.track-version != "" ? " (" + App.track-version + ")" : "");
+            overflow: elide;
+            font-family: Classic.font;
+            font-size: 20px;
+            font-weight: 600;
+            color: self.has-hover ? #ffffffb3 : #ffffff;
+            clicked => {
+                App.fullscreen = false;
+                App.open-current-album();
+            }
+        }
+        HorizontalLayout {
+            x: 0;
+            y: 27.2px;
+            width: parent.width - 52px;
+            height: 20px;
+            alignment: start;
+            if App.artist-list.length > 0: ArtistLinks {
+                width: min(self.content-width, parent.width);
+                names: App.artist-list;
+                font-family: Classic.font;
+                font-size: 15px;
+                font-weight: 400;
+                ink: #ffffff99;
+                ink-hover: #ffffff;
+                clicked(i) => {
+                    App.fullscreen = false;
+                    App.open-current-artist(i);
+                }
+            }
+            if App.artist-list.length == 0: ClassicLabel {
+                max-width: parent.width;
+                text: App.artists;
+                overflow: elide;
+                vertical-alignment: center;
+                font-family: Classic.font;
+                font-size: 15px;
+                color: #ffffff99;
+            }
+            if App.track-album != "": ClassicLabel {
+                horizontal-stretch: 0;
+                text: "  —  ";
+                vertical-alignment: center;
+                font-family: Classic.font;
+                font-size: 15px;
+                color: #ffffff99;
+            }
+            if App.track-album != "": ClassicLabel {
+                max-width: self.preferred-width;
+                text: App.track-album;
+                overflow: elide;
+                vertical-alignment: center;
+                font-family: Classic.font;
+                font-size: 15px;
+                color: self.has-hover ? #ffffff : #ffffff99;
+                clicked => {
+                    App.fullscreen = false;
+                    App.open-current-album();
+                }
+            }
+        }
+        more := Rectangle {
+            x: parent.width - 40px;
+            y: 4px;
+            width: 40px;
+            height: 40px;
+            border-radius: 20px;
+            border-width: 1px;
+            border-color: more-ta.has-hover ? #e5e5e582 : #e5e5e533;
+            Icon { size: 24px; source: CIcons.more; colorize: #ffffff; }
+            more-ta := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { App.open-track-menu(more.absolute-position.x + 20px, more.absolute-position.y + 2px); }
+            }
+        }
+    }
+
+    ClassicPlayer {
+        x: 0;
+        y: parent.height - 98.4px;
+        width: parent.width;
+        height: 98.4px;
+        big: true;
+    }
+}
+
+component MenuItem inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> has-icon: true;
+    in property <bool> submenu;
+    in property <bool> checked;
+    in property <bool> active;
+    callback hovered;
+    callback clicked;
+    background: ta.has-hover || active ? Classic.popup-hover : transparent;
+    if has-icon: Icon {
+        x: 11px;
+        size: 20px;
+        source: root.icon;
+        colorize: Classic.fg;
+    }
+    ClassicLabel {
+        x: root.has-icon ? 40px : 12px;
+        width: parent.width - self.x - (root.submenu ? 48px : root.checked ? 32px : 12px);
+        text: root.text;
+        overflow: elide;
+        vertical-alignment: center;
+        font-family: Classic.font;
+        font-size: 14px;
+        color: Classic.fg;
+    }
+    if root.submenu || root.checked: Icon {
+        x: parent.width - 24px;
+        size: 12px;
+        source: root.checked ? CIcons.check : CIcons.right;
+        colorize: Classic.fg;
+    }
+    ta := TouchArea {
+        changed has-hover => { if self.has-hover { root.hovered(); } }
+        clicked => { root.clicked(); }
+    }
+}
+
+component MenuBox inherits Rectangle {
+    background: Classic.popup-bg;
+    border-width: 1px;
+    border-color: Classic.popup-border;
+    drop-shadow-blur: 16px;
+    drop-shadow-offset-y: 4px;
+    drop-shadow-color: #00000040;
+    TouchArea { }
+    @children
+}
+
+// Пункты 44, у «Потока» высота не задана — 32; поля меню 4.
+export component ClassicMenu inherits Rectangle {
+    property <length> w: max(160px, sizes.preferred-width);
+    property <length> h: col.preferred-height + 8px;
+    property <length> mx: max(4px, min(App.menu-x - w / 2, root.width - w - 4px));
+    property <length> my: App.menu-below
+        ? (App.menu-y + h > root.height - 4px ? max(4px, App.menu-y - 40px - h) : App.menu-y)
+        : App.menu-y - h - 4px < 4px ? max(4px, min(App.menu-y + 44px, root.height - h - 4px)) : App.menu-y - h - 4px;
+    property <string> sid: App.submenu-open >= 0 && App.submenu-open < App.menu-items.length ? App.menu-items[App.submenu-open].id : "";
+    property <bool> share: sid == "share" || sid == "list-share" || sid == "chart-share";
+    property <bool> artists: sid == "artists";
+    property <length> sub-y: 0;
+
+    function close() {
+        App.menu-open = false;
+        App.submenu-open = -1;
+    }
+    function pick(id: string) {
+        close();
+        App.menu-action(id);
+    }
+
+    TouchArea {
+        clicked => { root.close(); }
+        scroll-event(e) => {
+            root.close();
+            accept
+        }
+    }
+    sizes := VerticalLayout {
+        visible: false;
+        width: self.preferred-width;
+        for m in App.menu-items: HorizontalLayout {
+            padding-left: m.icon != MenuIcon.none ? 40px : 12px;
+            padding-right: m.submenu ? 48px : m.checked ? 32px : 12px;
+            ClassicLabel {
+                text: m.text;
+                font-family: Classic.font;
+                font-size: 14px;
+            }
+        }
+    }
+    MenuBox {
+        x: root.mx;
+        y: root.my;
+        width: root.w;
+        height: root.h;
+        col := VerticalLayout {
+            x: 0;
+            y: 4px;
+            width: parent.width;
+            alignment: start;
+            for m[i] in App.menu-items: item := MenuItem {
+                height: m.id == "vibe" ? 32px : 44px;
+                text: m.text;
+                icon: CIcons.menu(m.id);
+                has-icon: m.icon != MenuIcon.none;
+                submenu: m.submenu;
+                checked: m.checked;
+                active: App.submenu-open == i;
+                hovered => {
+                    App.submenu-open = m.submenu ? i : -1;
+                    root.sub-y = item.y;
+                }
+                clicked => { if !m.submenu { root.pick(m.id); } }
+            }
+        }
+    }
+    if App.submenu-open >= 0: MenuBox {
+        property <int> n: root.share ? 2 : root.artists ? App.menu-artists.length : App.menu-playlists.length;
+        property <length> sw: root.share ? 210px : 260px;
+        x: root.mx + root.w + sw > root.width ? root.mx - sw : root.mx + root.w - 2px;
+        y: max(4px, min(root.my + root.sub-y + 4px, root.height - self.height - 4px));
+        width: sw;
+        height: min(n * 44px + 2px, 398px);
+        Flickable {
+            mouse-drag-pan-enabled: false;
+            x: 1px;
+            y: 1px;
+            width: parent.width - 2px;
+            height: parent.height - 2px;
+            content-height: n * 44px;
+            if root.share: MenuItem {
+                y: 0;
+                height: 44px;
+                text: T.t("Копировать ссылку");
+                icon: CIcons.link;
+                clicked => { root.pick(root.sid + "-link"); }
+            }
+            if root.share: MenuItem {
+                y: 44px;
+                height: 44px;
+                text: T.t("HTML-код");
+                icon: CIcons.code;
+                clicked => { root.pick(root.sid + "-html"); }
+            }
+            for a[i] in App.menu-artists: MenuItem {
+                visible: root.artists;
+                y: i * 44px;
+                height: 44px;
+                text: a;
+                has-icon: false;
+                clicked => { root.pick("go-artist:" + i); }
+            }
+            for p[i] in App.menu-playlists: MenuItem {
+                visible: !root.share && !root.artists;
+                y: i * 44px;
+                height: 44px;
+                text: p;
+                has-icon: false;
+                checked: App.menu-playlist-has[i];
+                clicked => {
+                    root.close();
+                    App.menu-playlist(i);
+                }
+            }
+        }
+    }
+}

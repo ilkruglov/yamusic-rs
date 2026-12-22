@@ -1,10 +1,182 @@
-//! Модель строк с обложками: картинка берётся из кэша, когда строку показывают, и в модели не хранится.
+//! Slint-кэш обложек и модель строк: картинка берётся из кэша при показе и в модели не хранится.
 
-use crate::images::Images;
-use slint::{Image, Model, ModelNotify, ModelTracker};
-use std::cell::RefCell;
-use std::collections::{HashSet, VecDeque};
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::{Rc, Weak};
+
+use slint::{Image, Model, ModelNotify, ModelTracker, Rgba8Pixel, SharedPixelBuffer};
+use yamusic_core::data::images::{Ask, Loader, RgbaImage};
+
+/// Бюджет кэша (не меньше полутора экранов обложек) и размер после ухода со страницы.
+const BUDGET: [usize; 2] = [16 << 20, 8 << 20];
+const TRIMMED: [usize; 2] = [10 << 20, 4 << 20];
+
+type Waiter = Box<dyn FnOnce(&Image)>;
+
+struct Entry {
+    image: Image,
+    bytes: usize,
+    tick: u64,
+}
+
+#[derive(Default)]
+struct Inner {
+    cache: HashMap<String, Entry>,
+    bytes: usize,
+    tick: u64,
+    waiting: HashMap<String, Vec<Waiter>>,
+}
+
+/// Кэш обложек в UI-потоке с бюджетом по байтам поверх `yamusic_core::data::images::Loader`.
+#[derive(Clone)]
+pub(super) struct Images {
+    inner: Rc<RefCell<Inner>>,
+    loader: Loader,
+    lite: Rc<Cell<bool>>,
+    /// Сколько байт занял бы весь экран обложек.
+    screen: Rc<Cell<usize>>,
+}
+
+thread_local! {
+    static CURRENT: RefCell<Option<Images>> = const { RefCell::new(None) };
+}
+
+impl Images {
+    pub fn new(lite: bool) -> Images {
+        let loader = Loader::new(|key, img| {
+            let _ = slint::invoke_from_event_loop(move || {
+                CURRENT.with(|c| {
+                    if let Some(images) = c.borrow().as_ref() {
+                        images.done(key, img);
+                    }
+                });
+            });
+        });
+        let images = Images { inner: Default::default(), loader, lite: Rc::new(Cell::new(lite)), screen: Default::default() };
+        CURRENT.with(|c| *c.borrow_mut() = Some(images.clone()));
+        images
+    }
+
+    /// Картинка, если она уже в кэше.
+    pub fn cached(&self, url: &str, px: u32) -> Option<Image> {
+        let mut inner = self.inner.borrow_mut();
+        inner.tick += 1;
+        let tick = inner.tick;
+        let e = inner.cache.get_mut(&format!("{url}#{px}"))?;
+        e.tick = tick;
+        Some(e.image.clone())
+    }
+
+    /// `px` — сторона в физических пикселях. Колбэк вызывается сразу, если картинка уже в кэше.
+    pub fn get(&self, url: &str, px: u32, f: impl FnOnce(&Image) + 'static) {
+        self.request(url, px, Ask::Never, f)
+    }
+
+    /// То же, но запрос снимается `cancel_pending`, если до него не дошла очередь.
+    pub fn get_cancellable(&self, url: &str, px: u32, f: impl FnOnce(&Image) + 'static) {
+        self.request(url, px, Ask::Page, f)
+    }
+
+    /// Обложка строки на экране: снимается и при быстрой прокрутке.
+    pub fn get_shown(&self, url: &str, px: u32, f: impl FnOnce(&Image) + 'static) {
+        self.request(url, px, Ask::Shown, f)
+    }
+
+    fn request(&self, url: &str, px: u32, ask: Ask, f: impl FnOnce(&Image) + 'static) {
+        if url.trim_start_matches("https://").is_empty() {
+            return;
+        }
+        // Один адрес в разных размерах — разные записи: картинка декодируется точно под место.
+        let key = format!("{url}#{px}");
+        let mut inner = self.inner.borrow_mut();
+        inner.tick += 1;
+        let tick = inner.tick;
+        if let Some(e) = inner.cache.get_mut(&key) {
+            e.tick = tick;
+            let image = e.image.clone();
+            drop(inner);
+            f(&image);
+            return;
+        }
+        let first = !inner.waiting.contains_key(&key);
+        inner.waiting.entry(key.clone()).or_default().push(Box::new(f));
+        drop(inner);
+        if !first {
+            self.loader.promote(&key, ask);
+            return;
+        }
+        if let Some(old) = self.loader.enqueue(key, px, ask) {
+            self.forget(&old);
+        }
+    }
+
+    // Ожидающих бросаем, когда `inner` уже свободен: их Drop может вернуться сюда.
+    fn forget(&self, key: &str) {
+        let waiters = self.inner.borrow_mut().waiting.remove(key);
+        drop(waiters);
+    }
+
+    /// Убрать из очереди отменяемые запросы, которые ещё не начали качать (ушли со страницы).
+    pub fn cancel_pending(&self) {
+        for key in self.loader.cancel_pending() {
+            self.forget(&key);
+        }
+    }
+
+    fn budget(&self) -> usize {
+        BUDGET[self.lite.get() as usize].max(self.screen.get() * 3 / 2)
+    }
+
+    /// Размер окна в физических пикселях: по нему растёт бюджет, чтобы видимое не качалось заново.
+    pub fn set_screen(&self, width: u32, height: u32) {
+        self.screen.set(width as usize * height as usize * 4);
+    }
+
+    pub fn clear(&self) {
+        let mut inner = self.inner.borrow_mut();
+        inner.cache.clear();
+        inner.bytes = 0;
+    }
+
+    /// Ушли со страницы: выкинуть самые старые обложки сверх `TRIMMED`.
+    pub fn trim(&self) {
+        let mut inner = self.inner.borrow_mut();
+        Self::evict(&mut inner, TRIMMED[self.lite.get() as usize]);
+    }
+
+    /// Сменился режим работы: в лёгком кэш сразу ужимается до его бюджета.
+    pub fn set_lite(&self, lite: bool) {
+        self.lite.set(lite);
+        let mut inner = self.inner.borrow_mut();
+        Self::evict(&mut inner, self.budget());
+    }
+
+    fn evict(inner: &mut Inner, limit: usize) {
+        while inner.bytes > limit && inner.cache.len() > 1 {
+            let oldest = inner.cache.iter().min_by_key(|(_, e)| e.tick).map(|(k, _)| k.clone()).unwrap();
+            let e = inner.cache.remove(&oldest).unwrap();
+            inner.bytes -= e.bytes;
+        }
+    }
+
+    fn done(&self, key: String, img: Option<RgbaImage>) {
+        let mut inner = self.inner.borrow_mut();
+        let waiters = inner.waiting.remove(&key).unwrap_or_default();
+        let Some(img) = img else { return };
+        let bytes = img.pixels.len();
+        let buf = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(&img.pixels, img.width, img.height);
+        let image = Image::from_rgba8(buf);
+        inner.tick += 1;
+        let tick = inner.tick;
+        inner.bytes += bytes;
+        inner.cache.insert(key, Entry { image: image.clone(), bytes, tick });
+        Self::evict(&mut inner, self.budget());
+        drop(inner);
+        for w in waiters {
+            w(&image);
+        }
+    }
+}
 
 /// Обложка строки: откуда и в какое поле.
 pub(super) struct Cover<T> {

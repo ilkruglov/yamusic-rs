@@ -1,0 +1,849 @@
+// Классические страницы исполнителя, поиска, чарта, очереди и сетки карточек.
+
+import { Cover, ScrollBar, Icon } from "widgets.slint";
+import { App, Dialogs, T } from "state.slint";
+import { CardItem, Page } from "models.slint";
+import { Classic, ClassicLabel, CIcons, PageTitle, HeaderButton, CommandButton } from "classic_base.slint";
+import { ClassicTrack, ClassicColumns } from "classic_rows.slint";
+import { ClassicHeader } from "classic_list.slint";
+import { FeedHeader, FeedCard, Carousel } from "classic_home.slint";
+
+component CardShelf inherits VerticalLayout {
+    in property <string> title;
+    in property <string> block;
+    in property <[CardItem]> items;
+    in property <int> cols;
+    area := TouchArea {
+        VerticalLayout {
+            FeedHeader { title: root.title; more: root.items.length > root.cols; open => { App.open-grid(root.block, root.title); } }
+            car := Carousel {
+                height: self.card + 80px;
+                cover-h: self.card;
+                count: root.items.length;
+                cols: root.cols;
+                hot: area.has-hover;
+                for k in car.shown: FeedCard {
+                    property <int> i: car.from + k;
+                    property <CardItem> c: root.items[i];
+                    x: car.shift + i * (car.card + car.gap);
+                    y: 0;
+                    width: car.card;
+                    size: car.card;
+                    title: c.title;
+                    line2: c.line2;
+                    line3: c.line3;
+                    cover: c.cover;
+                    round: c.round;
+                    target: c.playlist-target;
+                    open => { App.open-card(root.block, i); }
+                    play => { App.open-card(root.block, i); }
+                }
+            }
+        }
+    }
+}
+
+// Исполнитель: шапка 348 с размытым фото, круг 138, имя 58 и ряд кнопок 40.
+export component ClassicArtist inherits Rectangle {
+    in property <length> window-width;
+    property <length> content-w: min(1280px, self.width - 64px);
+    property <length> left: round((self.width - content-w) / 2 / 1px) * 1px;
+    property <int> cols: window-width < 800px ? 3 : window-width < 1280px ? 4 : 6;
+    property <length> scroll: -flick.content-y;
+    property <string> name: App.ar-name;
+    changed name => { flick.content-y = 0; }
+
+    flick := Flickable {
+        mouse-drag-pan-enabled: false;
+        width: root.width;
+        height: root.height;
+        content-height: 348px + body.preferred-height;
+        body := VerticalLayout {
+            x: root.left + 12px;
+            y: 348px;
+            width: root.content-w - 24px;
+            padding-bottom: 40px;
+            alignment: start;
+            if App.ar-popular.length > 0: VerticalLayout {
+                Rectangle {
+                    height: 147px;
+                    ClassicLabel {
+                        x: 0;
+                        y: 48px;
+                        text: T.t("Популярные треки");
+                        font-family: Classic.font;
+                        font-size: 20px;
+                        font-weight: 700;
+                        color: Classic.fg;
+                    }
+                    ClassicLabel {
+                        x: parent.width - self.width;
+                        y: 51px;
+                        text: T.t("Смотреть всё");
+                        font-family: Classic.font;
+                        font-size: 14px;
+                        color: Classic.fg.with-alpha(self.has-hover ? 0.7 : 1);
+                        clicked => { App.open-card("artist-tracks", 0); }
+                    }
+                    ClassicColumns { x: 0; y: 116px; width: parent.width; }
+                }
+                for t[i] in App.ar-popular: ClassicTrack {
+                    item: t;
+                    current: i == App.ar-current;
+                    block: "ar-popular";
+                    index: i;
+                    play => { App.artist-play-track(i); }
+                    like => { App.artist-like-track(i); }
+                }
+            }
+            if App.ar-albums.length > 0: CardShelf { title: T.t("Популярные альбомы"); block: "ar-albums"; items: App.ar-albums; cols: root.cols; }
+            if App.ar-compilations.length > 0: CardShelf { title: T.t("Сборники"); block: "ar-compilations"; items: App.ar-compilations; cols: root.cols; }
+            if App.ar-similar.length > 0: CardShelf { title: T.t("Похожие"); block: "ar-similar"; items: App.ar-similar; cols: root.cols; }
+        }
+    }
+
+    head := ClassicHeader {
+        y: 0;
+        full: 348px;
+        source: App.ar-cover;
+        scroll: root.scroll;
+        Rectangle {
+            visible: head.fade > 0;
+            x: root.left;
+            y: -1.5 * max(0px, root.scroll);
+            width: root.content-w;
+            height: 348px;
+            opacity: head.fade;
+            Cover {
+                x: 0;
+                y: 150px;
+                width: 138px;
+                height: 138px;
+                round: true;
+                source: App.ar-cover;
+            }
+            ClassicLabel {
+                x: 160px;
+                y: 152px;
+                text: T.t("Исполнитель").to-uppercase();
+                font-family: Classic.font;
+                font-size: 12px;
+                letter-spacing: 1.2px;
+                color: #ffffff9a;
+            }
+            PageTitle {
+                x: 160px;
+                y: 168px;
+                width: parent.width - 160px;
+                text: App.ar-name;
+                color: #ffffff;
+            }
+            HorizontalLayout {
+                x: 160px;
+                y: 258px;
+                height: 40px;
+                spacing: 12px;
+                alignment: start;
+                HeaderButton {
+                    primary: true;
+                    over: true;
+                    least: 150px;
+                    icon: App.ar-source && App.playing ? CIcons.pause18 : CIcons.play18;
+                    text: T.t("Перемешать");
+                    clicked => { App.artist-play(); }
+                }
+                HeaderButton {
+                    over: true;
+                    icon: App.ar-liked ? CIcons.liked : CIcons.like;
+                    icon-ink: App.ar-liked ? Classic.liked : self.ink;
+                    text: T.t("Нравится");
+                    clicked => { App.artist-like(); }
+                }
+                HeaderButton {
+                    over: true;
+                    icon: CIcons.radio;
+                    text: T.t("Поток по исполнителю");
+                    clicked => { App.artist-wave(); }
+                }
+                ar-more := HeaderButton {
+                    over: true;
+                    icon: CIcons.more;
+                    clicked => { App.open-artist-menu(ar-more.absolute-position.x + 20px, ar-more.absolute-position.y + 48px); }
+                }
+            }
+        }
+        if head.small: Rectangle {
+            x: root.left;
+            y: 80px;
+            width: root.content-w;
+            height: 90px;
+            opacity: 1 - head.fade;
+            Cover {
+                x: 0;
+                width: 48px;
+                height: 48px;
+                round: true;
+                source: App.ar-cover;
+            }
+            ClassicLabel {
+                x: 60px;
+                width: parent.width - 60px - buttons.width - 20px;
+                text: App.ar-name;
+                overflow: elide;
+                vertical-alignment: center;
+                font-family: Classic.font;
+                font-size: 37px;
+                font-weight: 700;
+                color: #ffffff;
+            }
+            buttons := HorizontalLayout {
+                x: parent.width - self.width;
+                width: self.preferred-width;
+                y: 25px;
+                height: 40px;
+                spacing: 12px;
+                HeaderButton {
+                    primary: true;
+                    over: true;
+                    least: 150px;
+                    icon: App.ar-source && App.playing ? CIcons.pause18 : CIcons.play18;
+                    text: T.t("Перемешать");
+                    clicked => { App.artist-play(); }
+                }
+                HeaderButton {
+                    over: true;
+                    icon: App.ar-liked ? CIcons.liked : CIcons.like;
+                    icon-ink: App.ar-liked ? Classic.liked : self.ink;
+                    text: root.content-w > 900px ? T.t("Нравится") : "";
+                    clicked => { App.artist-like(); }
+                }
+                HeaderButton {
+                    over: true;
+                    icon: CIcons.radio;
+                    text: root.content-w > 900px ? T.t("Поток по исполнителю") : "";
+                    clicked => { App.artist-wave(); }
+                }
+                ar-small-more := HeaderButton {
+                    over: true;
+                    icon: CIcons.more;
+                    clicked => { App.open-artist-menu(ar-small-more.absolute-position.x + 20px, ar-small-more.absolute-position.y + 48px); }
+                }
+            }
+        }
+    }
+    ScrollBar {
+        y: head.height;
+        height: root.height - self.y;
+        content-y <=> flick.content-y;
+        content-height: flick.content-height - self.y;
+    }
+}
+
+// Результаты: блоки по пять карточек 240 через 20, под блоком «все исполнители» 17.
+component SectionTitle inherits Rectangle {
+    in property <string> text;
+    height: 47px;
+    ClassicLabel {
+        x: 0;
+        y: 0;
+        text: root.text;
+        font-family: Classic.font;
+        font-size: 20px;
+        font-weight: 700;
+        color: Classic.fg;
+    }
+}
+
+component ResultShelf inherits VerticalLayout {
+    in property <string> name;
+    in property <string> title;
+    in property <string> block;
+    in property <[CardItem]> items;
+    property <int> cols: 5;
+    property <length> card: (self.width - 4 * 20px) / 5;
+    SectionTitle { text: root.name; }
+    Rectangle {
+        height: root.card + 115px + (root.items.length > root.cols ? 51px : 0px);
+        for i in min(root.cols, root.items.length): FeedCard {
+            property <CardItem> c: root.items[i];
+            x: i * (root.card + 20px);
+            y: 0;
+            width: root.card;
+            size: root.card;
+            title: c.title;
+            line2: c.line2;
+            line3: c.line3;
+            cover: c.cover;
+            round: c.round;
+            target: c.playlist-target;
+            open => { App.open-card(root.block, i); }
+            play => { App.open-card(root.block, i); }
+        }
+        if root.items.length > root.cols: ClassicLabel {
+            x: 0;
+            y: root.card + 81px;
+            text: root.title;
+            font-family: Classic.font;
+            font-size: 17px;
+            font-weight: 600;
+            color: Classic.fg.with-alpha(self.has-hover ? 0.7 : 1);
+            clicked => { App.open-grid(root.block, root.title); }
+        }
+    }
+}
+
+export component ClassicSearch inherits Rectangle {
+    in property <length> window-width;
+    property <length> content-w: min(1280px, self.width - 64px);
+    property <int> cols: window-width < 800px ? 3 : window-width < 1280px ? 4 : 6;
+    property <bool> typing: App.searching;
+    property <bool> tracks-only: App.search-tracks-only;
+    property <bool> nothing: App.sr-tracks.length == 0 && App.sr-artists.length == 0 && App.sr-albums.length == 0 && App.sr-playlists.length == 0;
+    changed tracks-only => { flick.content-y = 0; }
+    changed typing => { flick.content-y = 0; }
+
+    flick := Flickable {
+        mouse-drag-pan-enabled: false;
+        width: root.width;
+        height: root.height;
+        content-height: body.preferred-height;
+        body := VerticalLayout {
+            x: round((root.width - root.content-w) / 2 / 1px) * 1px;
+            width: root.content-w;
+            padding-top: 24px;
+            padding-bottom: 40px;
+            alignment: start;
+            if !root.typing: VerticalLayout {
+                if App.search-history.length > 0: CardShelf { title: T.t("История поиска"); block: "search-history"; items: App.search-history; cols: root.cols; }
+                if App.search-missed.length > 0: CardShelf { title: T.t("Вы могли пропустить"); block: "search-missed"; items: App.search-missed; cols: root.cols; }
+                if App.search-newpl.length > 0: CardShelf { title: T.t("Больше новой музыки"); block: "search-newpl"; items: App.search-newpl; cols: root.cols; }
+                if App.search-mixes.length > 0: CardShelf { title: T.t("Подборки музыки"); block: "search-mixes"; items: App.search-mixes; cols: root.cols; }
+                if App.search-chart.length > 0: FeedHeader { title: T.t("Чарт"); more: true; open => { App.open-card("chart", 0); } }
+                for r[i] in App.search-chart: ClassicTrack {
+                    item: r.item;
+                    place: r.pos;
+                    trend: r.trend;
+                    block: "chart";
+                    index: i;
+                    play => { App.play-chart(i); }
+                    like => { App.like-chart(i); }
+                }
+            }
+            if root.typing && !App.results-loading && root.nothing: ClassicLabel {
+                text: T.t("Ничего не нашлось");
+                horizontal-alignment: center;
+                font-family: Classic.font;
+                font-size: 20px;
+                color: Classic.fg;
+            }
+            if root.typing && !root.nothing: VerticalLayout {
+                if !root.tracks-only: Rectangle {
+                    height: 65px;
+                    tab := ClassicLabel {
+                        y: 4px;
+                        text: T.t("каталог");
+                        font-family: Classic.font;
+                        font-size: 28px;
+                        font-weight: 300;
+                        color: Classic.fg;
+                    }
+                    Rectangle {
+                        y: 45px;
+                        width: tab.preferred-width;
+                        height: 2px;
+                        background: Classic.indicator;
+                    }
+                }
+                if !root.tracks-only && App.sr-artists.length > 0: ResultShelf { name: T.t("Исполнители"); title: T.t("все исполнители"); block: "sr-artists"; items: App.sr-artists; }
+                if !root.tracks-only && App.sr-albums.length > 0: ResultShelf { name: T.t("Альбомы"); title: T.t("все альбомы"); block: "sr-albums"; items: App.sr-albums; }
+                if App.sr-tracks.length > 0: VerticalLayout {
+                    SectionTitle { text: T.t("Треки"); }
+                    ClassicColumns { title-x: 6px; }
+                    Rectangle { height: 20px; }
+                    for i in root.tracks-only ? App.sr-tracks.length : min(5, App.sr-tracks.length): ClassicTrack {
+                        item: App.sr-tracks[i];
+                        block: "results";
+                        index: i;
+                        play => { App.play-result(i); }
+                        like => { App.like-result(i); }
+                    }
+                    if !root.tracks-only: Rectangle {
+                        height: 56px;
+                        ClassicLabel {
+                            x: 0;
+                            text: T.t("все треки");
+                            font-family: Classic.font;
+                            font-size: 17px;
+                            font-weight: 600;
+                            color: Classic.fg.with-alpha(self.has-hover ? 0.7 : 1);
+                            clicked => { App.open-search-tracks(); }
+                        }
+                    }
+                }
+                if !root.tracks-only && App.sr-playlists.length > 0: ResultShelf { name: T.t("Плейлисты"); title: T.t("все плейлисты"); block: "sr-playlists"; items: App.sr-playlists; }
+            }
+        }
+    }
+    ScrollBar {
+        content-y <=> flick.content-y;
+        content-height: flick.content-height;
+    }
+}
+
+// Чарт — страница плейлиста с местами.
+export component ClassicChart inherits Rectangle {
+    property <length> content-w: min(1280px, self.width - 64px);
+    property <length> left: round((self.width - content-w) / 2 / 1px) * 1px;
+    property <length> scroll: -flick.content-y;
+    property <length> rows-y: 453.6px;
+    property <string> heading: App.chart-title != "" ? App.chart-title : T.t("Чарт");
+    flick := Flickable {
+        mouse-drag-pan-enabled: false;
+        property <int> first: max(0, floor((-self.content-y - root.rows-y) / 60px));
+        width: root.width;
+        height: root.height;
+        content-height: root.rows-y + App.chart-rows.length * 60px + 32px;
+        for k in max(0, min(App.chart-rows.length - flick.first, ceil(flick.height / 60px) + 2)): ClassicTrack {
+            property <int> i: flick.first + k;
+            x: root.left;
+            y: root.rows-y + self.i * 60px;
+            width: root.content-w;
+            item: App.chart-rows[self.i].item;
+            place: App.chart-rows[self.i].pos;
+            trend: App.chart-rows[self.i].trend;
+            current: self.i == App.chart-current;
+            block: "chart-page";
+            index: self.i;
+            play => { App.chart-play(self.i); }
+            like => { App.chart-like(self.i); }
+        }
+    }
+    Rectangle {
+        y: head.height;
+        height: 69.6px;
+        background: Classic.page-bg;
+        ClassicColumns {
+            x: root.left;
+            y: 38.5px;
+            width: root.content-w;
+            chart: true;
+            title-x: 92px;
+        }
+    }
+    head := ClassicHeader {
+        y: 0;
+        source: App.chart-cover;
+        scroll: root.scroll;
+        if !head.small || head.fade > 0: Rectangle {
+            x: root.left;
+            y: -1.5 * max(0px, root.scroll);
+            width: root.content-w;
+            height: 384px;
+            opacity: head.fade;
+            Rectangle {
+                x: 0;
+                y: 132px;
+                width: 216px;
+                height: 216px;
+                border-radius: 8px;
+                background: #222222;
+                drop-shadow-blur: 20px;
+                drop-shadow-offset-y: 4px;
+                drop-shadow-color: #00000080;
+                Cover {
+                    width: 216px;
+                    height: 216px;
+                    radius: 8px;
+                    source: App.chart-cover;
+                }
+            }
+            VerticalLayout {
+                x: 238px;
+                y: 0;
+                width: parent.width - 238px;
+                height: 348px;
+                alignment: end;
+                ClassicLabel {
+                    text: T.t("Плейлист").to-uppercase();
+                    font-family: Classic.font;
+                    font-size: 12px;
+                    letter-spacing: 1.2px;
+                    color: #ffffff9a;
+                }
+                PageTitle { text: root.heading; color: #ffffff; }
+                if App.chart-total != "": HorizontalLayout {
+                    height: 19px;
+                    alignment: start;
+                    if App.chart-owner != "": ClassicLabel {
+                        text: T.t("Составитель:") + "  ";
+                        font-family: Classic.font;
+                        font-size: 14px;
+                        color: #ffffff9a;
+                    }
+                    ClassicLabel {
+                        text: App.chart-owner != "" ? App.chart-owner + "  ·  " + App.chart-total : App.chart-total;
+                        font-family: Classic.font;
+                        font-size: 14px;
+                        color: #ffffff;
+                    }
+                }
+                if App.chart-desc != "": Rectangle {
+                    height: 6px + desc.height;
+                    desc := ClassicLabel {
+                        y: 6px;
+                        width: min(550px, parent.width);
+                        height: min(56px, self.preferred-height);
+                        text: App.chart-desc;
+                        wrap: word-wrap;
+                        overflow: elide;
+                        font-family: Classic.font;
+                        font-size: 14px;
+                        color: #ffffff;
+                    }
+                }
+                HorizontalLayout {
+                    padding-top: 20px;
+                    spacing: 12px;
+                    alignment: start;
+                    HeaderButton {
+                        primary: true;
+                        over: true;
+                        least: 150px;
+                        icon: App.chart-source && App.playing ? CIcons.pause18 : CIcons.play18;
+                        text: T.t("Перемешать");
+                        clicked => { App.chart-shuffle(); }
+                    }
+                    HeaderButton {
+                        over: true;
+                        icon: App.chart-liked ? CIcons.liked : CIcons.like;
+                        icon-ink: App.chart-liked ? Classic.liked : self.ink;
+                        text: T.t("Нравится");
+                        clicked => { App.chart-like-list(); }
+                    }
+                    HeaderButton {
+                        over: true;
+                        least: 105px;
+                        icon: CIcons.download;
+                        text: T.t("Скачать");
+                        clicked => { App.chart-download(); }
+                    }
+                    menu := HeaderButton {
+                        over: true;
+                        icon: CIcons.more;
+                        clicked => { App.open-chart-menu(menu.absolute-position.x, menu.absolute-position.y + 48px); }
+                    }
+                }
+            }
+        }
+        if head.small: Rectangle {
+            x: root.left;
+            y: 80px;
+            width: root.content-w;
+            height: 90px;
+            opacity: 1 - head.fade;
+            Cover {
+                x: 0;
+                width: 48px;
+                height: 48px;
+                radius: 4px;
+                source: App.chart-cover;
+            }
+            ClassicLabel {
+                x: 60px;
+                width: parent.width - 60px - buttons.width - 20px;
+                text: root.heading;
+                overflow: elide;
+                vertical-alignment: center;
+                font-family: Classic.font;
+                font-size: 37px;
+                font-weight: 700;
+                color: #ffffff;
+            }
+            buttons := HorizontalLayout {
+                x: parent.width - self.width;
+                width: self.preferred-width;
+                y: 25px;
+                height: 40px;
+                spacing: 12px;
+                HeaderButton {
+                    primary: true;
+                    over: true;
+                    least: 150px;
+                    icon: App.chart-source && App.playing ? CIcons.pause18 : CIcons.play18;
+                    text: T.t("Перемешать");
+                    clicked => { App.chart-shuffle(); }
+                }
+                HeaderButton {
+                    over: true;
+                    icon: App.chart-liked ? CIcons.liked : CIcons.like;
+                    icon-ink: App.chart-liked ? Classic.liked : self.ink;
+                    text: root.content-w > 900px ? T.t("Нравится") : "";
+                    clicked => { App.chart-like-list(); }
+                }
+                HeaderButton {
+                    over: true;
+                    icon: CIcons.download;
+                    text: root.content-w > 900px ? T.t("Скачать") : "";
+                    clicked => { App.chart-download(); }
+                }
+                small-menu := HeaderButton {
+                    over: true;
+                    icon: CIcons.more;
+                    clicked => { App.open-chart-menu(small-menu.absolute-position.x, small-menu.absolute-position.y + 48px); }
+                }
+            }
+        }
+    }
+    ScrollBar {
+        y: head.height;
+        height: root.height - self.y;
+        content-y <=> flick.content-y;
+        content-height: flick.content-height - self.y;
+    }
+}
+
+// «Очередь прослушивания»: в заголовке повтор и перемешивание.
+export component ClassicQueue inherits Rectangle {
+    property <length> content-w: min(1280px, self.width - 64px);
+    property <length> left: round((self.width - content-w) / 2 / 1px) * 1px;
+    background: Classic.page-bg;
+    TouchArea { }
+    flick := Flickable {
+        mouse-drag-pan-enabled: false;
+        property <int> first: max(0, floor((-self.content-y - 274.4px) / 60px));
+        width: root.width;
+        height: root.height;
+        content-height: 274.4px + App.queue.length * 60px + 32px;
+        PageTitle {
+            x: root.left;
+            y: 41.6px;
+            width: root.content-w - 100px;
+            text: T.t("Очередь прослушивания");
+        }
+        ClassicColumns {
+            x: root.left;
+            y: 178px;
+            width: root.content-w;
+        }
+        CommandButton {
+            x: root.left + root.content-w - 80px;
+            y: 72px;
+            icon: App.repeat == 2 ? CIcons.repeat1 : CIcons.repeat;
+            checked: App.repeat > 0;
+            clicked => { App.cycle-repeat(); }
+        }
+        CommandButton {
+            x: root.left + root.content-w - 36px;
+            y: 72px;
+            icon: CIcons.shuffle;
+            checked: App.shuffle;
+            clicked => { App.toggle-shuffle(); }
+        }
+        if App.has-track: ClassicTrack {
+            x: root.left;
+            y: 214.4px;
+            width: root.content-w;
+            item: {
+                title: App.title,
+                version: App.track-version,
+                artists: App.artists,
+                artist-names: App.artist-list,
+                album: App.track-album,
+                duration: App.format-time(App.duration),
+                cover: App.cover,
+                explicit: App.track-explicit,
+                available: true,
+            };
+            current: true;
+            faved: App.liked;
+            block: "now";
+            index: 0;
+            play => { App.play-pause(); }
+            like => { App.like(); }
+        }
+        for k in max(0, min(App.queue.length - flick.first, ceil(flick.height / 60px) + 2)): ClassicTrack {
+            property <int> i: flick.first + k;
+            x: root.left;
+            y: 274.4px + self.i * 60px;
+            width: root.content-w;
+            item: App.queue[self.i];
+            block: "queue";
+            index: self.i;
+            play => { App.jump-queue(self.i); }
+            like => { App.like-queue(self.i); }
+        }
+    }
+    ScrollBar {
+        content-y <=> flick.content-y;
+        content-height: flick.content-height;
+    }
+}
+
+// Сетка «Моей музыки»: альбомы, плейлисты или исполнители.
+export component ClassicGrid inherits Rectangle {
+    in property <string> kind;
+    property <length> content-w: min(1280px, self.width - 64px);
+    property <length> left: round((self.width - content-w) / 2 / 1px) * 1px;
+    property <int> cols: max(1, floor((content-w + 20px) / 182px));
+    property <length> card: (content-w - (cols - 1) * 20px) / cols;
+    property <bool> artists: kind == "artists";
+    property <[CardItem]> items: artists ? App.my-artists : kind == "playlists" ? App.playlists : App.albums;
+    property <[length]> tops: App.grid-rows(artists ? "my-artists" : kind, cols, card / 1px, items.length);
+    changed kind => { flick.content-y = 0; }
+
+    flick := Flickable {
+        mouse-drag-pan-enabled: false;
+        width: root.width;
+        height: root.height;
+        content-height: 182px + root.tops[root.tops.length - 1] + 32px;
+        PageTitle {
+            x: root.left;
+            y: 41.6px;
+            width: root.content-w - 100px;
+            text: root.artists ? T.t("Исполнители") : root.kind == "playlists" ? T.t("Плейлисты") : T.t("Альбомы");
+        }
+        if root.kind == "playlists": CommandButton {
+            x: root.left + root.content-w - 80px;
+            y: 72px;
+            icon: CIcons.plus;
+            clicked => { Dialogs.prompt = "create"; }
+        }
+        if root.kind != "playlists": sort := CommandButton {
+            x: root.left + root.content-w - 80px;
+            y: 72px;
+            icon: CIcons.sort;
+            clicked => { App.open-sort-menu(root.kind, sort.absolute-position.x + 18px, sort.absolute-position.y + 36px); }
+        }
+        CommandButton {
+            x: root.left + root.content-w - 36px;
+            y: 72px;
+            icon: CIcons.refresh;
+            clicked => { App.refresh-page(); }
+        }
+        for r in max(0, root.tops.length - 1): Rectangle {
+            property <length> top: 182px + root.tops[r];
+            property <bool> near: top < -flick.content-y + flick.height + 100px && 182px + root.tops[r + 1] > -flick.content-y - 100px;
+            x: root.left;
+            y: self.top;
+            width: root.content-w;
+            height: root.card;
+            for c in self.near ? min(root.cols, root.items.length - r * root.cols) : 0: FeedCard {
+                property <int> i: r * root.cols + c;
+                property <CardItem> item: root.items[i];
+                x: c * (root.card + 20px);
+                y: 0;
+                width: root.card;
+                size: root.card;
+                title: item.title;
+                line2: item.line2;
+                line3: item.line3;
+                described: root.kind == "playlists";
+                cover: item.cover;
+                round: root.artists;
+                target: item.playlist-target;
+                fallback: root.kind == "playlists" ? CIcons.playlists : @image-url("");
+                open => {
+                    if root.artists {
+                        App.open-card("my-artists", i);
+                    } else if root.kind == "playlists" {
+                        App.open-playlist(i);
+                    } else {
+                        App.open-album(i);
+                    }
+                }
+                play => { self.open(); }
+            }
+        }
+    }
+    ScrollBar {
+        content-y <=> flick.content-y;
+        content-height: flick.content-height;
+    }
+}
+
+// Сетка «Смотреть всё»: заголовок, вкладки и карточки.
+export component ClassicItems inherits Rectangle {
+    property <length> content-w: min(1280px, self.width - 64px);
+    property <length> left: round((self.width - content-w) / 2 / 1px) * 1px;
+    property <int> cols: max(2, floor((content-w + 20px) / 182px));
+    property <length> card: (content-w - (cols - 1) * 20px) / cols;
+    property <length> cell-h: card + 114px;
+    property <bool> tabs: App.grid-tabs.length > 1;
+    property <length> top: desc.visible ? desc.y + desc.height + 64px : tabs ? 226px : 182px;
+    property <string> current-title: App.grid-title;
+    changed current-title => { flick.content-y = 0; }
+    flick := Flickable {
+        mouse-drag-pan-enabled: false;
+        property <int> first: max(0, floor((-self.content-y - root.top) / root.cell-h)) * root.cols;
+        width: root.width;
+        height: root.height;
+        content-height: root.top + ceil(App.grid-count / root.cols) * root.cell-h + 32px;
+        title := PageTitle {
+            x: root.left;
+            y: 41.6px;
+            width: root.content-w - 100px;
+            text: App.grid-title;
+        }
+        // RichTextBlock поста: до трёх строк, не шире 800.
+        desc := ClassicLabel {
+            visible: App.grid-desc != "";
+            x: root.left;
+            y: title.y + title.height + 6px;
+            width: min(800px, root.content-w);
+            height: min(56px, self.preferred-height);
+            text: App.grid-desc;
+            wrap: word-wrap;
+            overflow: elide;
+            font-size: 14px;
+            color: Classic.fg;
+        }
+        if App.grid-create: CommandButton {
+            x: root.left + root.content-w - 36px;
+            y: 72px;
+            icon: CIcons.plus;
+            clicked => { Dialogs.prompt = "create"; }
+        }
+        if root.tabs: HorizontalLayout {
+            x: root.left;
+            y: 164px;
+            height: 40px;
+            spacing: 24px;
+            alignment: start;
+            for t[i] in App.grid-tabs: ClassicLabel {
+                text: t;
+                vertical-alignment: center;
+                font-family: Classic.font;
+                font-size: 15px;
+                color: i == App.grid-tab ? Classic.fg : Classic.gray;
+                TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => { App.select-grid-tab(i); }
+                }
+            }
+        }
+        property <int> capacity: (ceil(self.height / root.cell-h) + 1) * root.cols;
+        init => { App.grid-viewport(first, capacity); }
+        changed first => { App.grid-viewport(first, capacity); }
+        changed capacity => { App.grid-viewport(first, capacity); }
+        for k in App.grid-cards.length: FeedCard {
+            property <int> i: App.grid-first + k;
+            property <CardItem> c: App.grid-cards[k];
+            x: root.left + mod(i, root.cols) * (root.card + 20px);
+            y: root.top + floor(i / root.cols) * root.cell-h;
+            width: root.card;
+            size: root.card;
+            title: c.title;
+            line2: c.line2;
+            line3: c.line3;
+            cover: c.cover;
+            round: c.round;
+            target: c.playlist-target;
+            open => { App.open-card("grid", i); }
+            play => { App.open-card("grid", i); }
+        }
+    }
+    ScrollBar {
+        content-y <=> flick.content-y;
+        content-height: flick.content-height;
+    }
+}

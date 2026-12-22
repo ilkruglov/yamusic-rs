@@ -7,9 +7,16 @@
 //! - Действие то же, что у кнопки: клавиши вызывают те же колбэки.
 //! - Клавиши можно переназначить в окне «Горячие клавиши», они хранятся в config.json.
 
-use super::*;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
+use std::rc::Rc;
+use std::time::Duration;
+
+use slint::{ComponentHandle, ModelRc, SharedString, Timer, VecModel};
+use slint::winit_030::winit;
 use winit::keyboard::{KeyCode, ModifiersState};
+
+use super::{with_ctx, App, Classic, Ctx, Page, ShortcutItem};
 
 /// Шаг громкости клавишами: `increase/decreaseExponentVolume(.05)`.
 const VOLUME_STEP: f64 = 0.05;
@@ -315,6 +322,23 @@ pub(super) fn set_modifiers(m: ModifiersState) {
     MODS.set(m);
 }
 
+/// Латинская буква под клавишей при зажатом Ctrl: Slint узнаёт Ctrl+C, Ctrl+V и другие по тексту,
+/// а в русской раскладке текст кириллический.
+pub(super) fn ctrl_letter(code: KeyCode) -> Option<char> {
+    let mods = MODS.get();
+    if !mods.control_key() || mods.alt_key() || mods.super_key() {
+        return None;
+    }
+    let letters = [
+        KeyCode::KeyA, KeyCode::KeyB, KeyCode::KeyC, KeyCode::KeyD, KeyCode::KeyE, KeyCode::KeyF, KeyCode::KeyG,
+        KeyCode::KeyH, KeyCode::KeyI, KeyCode::KeyJ, KeyCode::KeyK, KeyCode::KeyL, KeyCode::KeyM, KeyCode::KeyN,
+        KeyCode::KeyO, KeyCode::KeyP, KeyCode::KeyQ, KeyCode::KeyR, KeyCode::KeyS, KeyCode::KeyT, KeyCode::KeyU,
+        KeyCode::KeyV, KeyCode::KeyW, KeyCode::KeyX, KeyCode::KeyY, KeyCode::KeyZ,
+    ];
+    let i = letters.iter().position(|k| *k == code)?;
+    Some(char::from(b'a' + i as u8))
+}
+
 pub(super) fn set_cursor(at: slint::LogicalPosition) {
     CURSOR.set(at);
 }
@@ -441,6 +465,8 @@ impl Ctx {
             app.set_submenu_open(-1);
         } else if app.get_menu_open() {
             app.set_menu_open(false);
+        } else if self.close_dialog() {
+            return true;
         } else if app.get_hint_open() {
             app.set_hint_open(false);
         } else if app.get_account_sub() >= 0 {
@@ -453,6 +479,8 @@ impl Ctx {
             app.set_about_open(false);
         } else if app.get_overview_open() {
             app.set_overview_open(false);
+        } else if app.get_classic() && ui.global::<Classic>().get_combo_open() {
+            ui.global::<Classic>().set_combo_open(false);
         } else if app.get_eq_open() {
             app.set_eq_open(false);
         } else if app.get_track_about_open() {
@@ -460,9 +488,11 @@ impl Ctx {
             app.set_track_about_open(false);
         } else if app.get_fullscreen() {
             return false;
+        } else if app.get_track_card_open() {
+            app.set_track_card_open(false);
         } else if app.get_cover_open() {
             app.set_cover_open(false);
-        } else if app.get_wave_settings_open() && app.get_page() == Page::Wave {
+        } else if app.get_wave_settings_open() && (app.get_classic() || app.get_page() == Page::Wave) {
             app.set_wave_settings_open(false);
         } else if app.get_wave_menu_open() && app.get_page() == Page::Wave {
             app.set_wave_menu_open(false);

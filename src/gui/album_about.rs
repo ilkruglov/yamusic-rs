@@ -3,10 +3,15 @@
 //! описание и сведения, у подкаста ещё «Последние выпуски». Под названием выпуска — дата
 //! (`PodcastMeta`, `4872-…js`, модуль 48215).
 
-use super::*;
-use crate::api::AlbumAbout;
-use crate::landing::MONTHS;
+use std::rc::Rc;
+
 use chrono::{Datelike, NaiveDate};
+use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use yamusic_core::api::{Album, AlbumAbout};
+use yamusic_core::data::net_store::ListData;
+use yamusic_core::fmt::{hours_minutes, plural_word as plural, MONTHS};
+
+use super::{AboutLine, App, Ctx, TrackItem};
 
 /// Подписи вкладок: `podcast.tab-about` и `podcast.tab-tracks` («{N} выпуск…» по числу всех
 /// выпусков), у книги `non-music.audiobook-tab-about` и `…-tab-tracks`, у сказки
@@ -21,20 +26,6 @@ fn tabs(kind: &str, tracks: usize) -> [String; 2] {
             [tr("О подкасте"), format!("{n} {}", plural(n, "выпуск", "выпуска", "выпусков"))]
         }
     }
-}
-
-/// «Продолжительность»: `time.hours` и `time.minutes-left` через пробел, часы и минуты — с
-/// округлением вниз (функция `J` модуля), каждая часть только если больше нуля.
-fn duration_text(sec: u64) -> String {
-    let (h, m) = (sec / 3600, sec / 60 % 60);
-    let mut parts = Vec::new();
-    if h > 0 {
-        parts.push(format!("{h} {}", plural(h, "час", "часа", "часов")));
-    }
-    if m > 0 {
-        parts.push(format!("{m} {}", plural(m, "минута", "минуты", "минут")));
-    }
-    parts.join(" ")
 }
 
 /// Строки сведений вкладки «О …» в порядке оригинала: чтецы (`album.artists`, «Чтец» /
@@ -52,7 +43,7 @@ fn about_lines(a: &Album, about: &AlbumAbout) -> Vec<(String, Vec<String>, Vec<S
         out.push((format!("{}:", tr(title)), items, ids));
     }
     if about.duration_sec > 0 {
-        let (items, ids) = one(duration_text(about.duration_sec));
+        let (items, ids) = one(hours_minutes(about.duration_sec));
         out.push((format!("{}:", tr("Продолжительность")), items, ids));
     }
     if !about.labels.is_empty() {
@@ -145,14 +136,6 @@ mod tests {
         assert_eq!(tabs("podcast", 3)[1], "3 выпуска");
         assert_eq!(tabs("audiobook", 5), ["О книге".to_string(), "Оглавление".into()]);
         assert_eq!(tabs("fairy-tale", 1), ["О сказке".to_string(), "Оглавление".into()]);
-    }
-
-    #[test]
-    fn durations() {
-        assert_eq!(duration_text(2 * 3600 + 5 * 60 + 59), "2 часа 5 минут");
-        assert_eq!(duration_text(3600), "1 час");
-        assert_eq!(duration_text(11 * 3600 + 21 * 60), "11 часов 21 минута");
-        assert_eq!(duration_text(30), "");
     }
 
     #[test]

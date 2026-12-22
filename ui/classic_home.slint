@@ -1,0 +1,715 @@
+// Классические «Главное» и «Подкасты и книги»: блоки лендинга по разметке LandingsStyles.
+
+import { Icons, Icon, Cover, Shimmer, ScrollBar, ArtistLinks } from "widgets.slint";
+import { App, T } from "state.slint";
+import { Page, LBlock, LCard, TrackItem, PlaylistCardAction, PlaylistCardState } from "models.slint";
+import { Classic, ClassicLabel, CIcons, PageTitle, CommandButton, PlayBadge, PlayingDot } from "classic_base.slint";
+import { BlockView } from "landing.slint";
+import { ExplicitMark, PlaceMark } from "classic_rows.slint";
+
+// Заголовок блока FeedHeaderStyle: Bold 20 через 24, описание 14, до карточек 20.
+export component FeedHeader inherits Rectangle {
+    in property <string> title;
+    in property <string> desc;
+    in property <bool> more;
+    in property <image> face;
+    callback open;
+    property <length> indent: face.width > 0 ? 36px : 0px;
+    height: root.desc != "" ? 91.6px : 71.2px;
+    if root.face.width > 0: Cover {
+        x: 0;
+        y: 22px;
+        width: 28px;
+        height: 28px;
+        round: true;
+        source: root.face;
+    }
+    ClassicLabel {
+        x: root.indent;
+        y: 24px;
+        width: parent.width - self.x - 120px;
+        height: 27px;
+        text: root.title;
+        overflow: elide;
+        vertical-alignment: center;
+        font-family: Classic.font;
+        font-size: 20px;
+        font-weight: 700;
+        color: Classic.fg;
+    }
+    if root.desc != "": ClassicLabel {
+        x: 0;
+        y: 52.8px;
+        width: parent.width - 120px;
+        text: root.desc;
+        overflow: elide;
+        font-family: Classic.font;
+        font-size: 14px;
+        color: Classic.gray;
+    }
+    if root.more: ClassicLabel {
+        x: parent.width - self.width;
+        y: parent.height - 39px;
+        text: T.t("Смотреть всё");
+        font-family: Classic.font;
+        font-size: 14px;
+        color: self.has-hover ? Classic.fg.with-alpha(0.7) : Classic.fg;
+        clicked => { root.open(); }
+    }
+}
+
+// Круглая стрелка карусели 40, видна при наведении на блок.
+component CarouselButton inherits Rectangle {
+    in property <image> icon;
+    callback clicked;
+    width: 40px;
+    height: 40px;
+    border-radius: 20px;
+    background: Classic.dark ? #000000 : #ffffff;
+    drop-shadow-blur: 12px;
+    drop-shadow-color: #99999933;
+    Icon { size: 20px; source: root.icon; colorize: Classic.fg; }
+    TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component Carousel inherits Rectangle {
+    in property <int> count;
+    in property <int> cols: 1;
+    in property <length> cover-h;
+    in property <bool> hot;
+    in-out property <int> first: 0;
+    out property <length> gap: 20px;
+    out property <length> card: (self.width - (cols - 1) * gap) / cols;
+    out property <length> shift: -first * (card + gap);
+    animate shift { duration: App.motion ? 300ms : 0ms; easing: ease-out; }
+    out property <int> from: clamp(floor(-shift / (card + gap)), 0, max(0, count - 1));
+    out property <int> shown: max(0, min(count - from, cols + 1));
+    changed cols => { first = clamp(first, 0, max(0, count - cols)); }
+    changed count => { first = clamp(first, 0, max(0, count - cols)); }
+    Rectangle {
+        clip: true;
+        @children
+    }
+    if hot && first > 0: CarouselButton {
+        x: -20px;
+        y: (root.cover-h - 40px) / 2;
+        icon: Icons.arrow-left-small;
+        clicked => { root.first = max(0, root.first - root.cols); }
+    }
+    if hot && first + cols < count: CarouselButton {
+        x: root.width - 20px;
+        y: (root.cover-h - 40px) / 2;
+        icon: Icons.arrow-right-small;
+        clicked => { root.first = min(root.count - root.cols, root.first + root.cols); }
+    }
+}
+
+component HoverButton inherits Rectangle {
+    in property <image> icon;
+    callback clicked;
+    width: 40px;
+    height: 40px;
+    border-radius: 20px;
+    background: ta.has-hover ? #ffffff29 : transparent;
+    Icon { size: 24px; source: root.icon; colorize: #ffffff; }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Наведение (ComponentsButtonRoundHoverTemplate): затемнение, лайк 40, запуск 50 и «…» 40.
+component CardHover inherits Rectangle {
+    in property <string> target;
+    in property <string> title;
+    in property <bool> round;
+    in property <bool> actions;
+    callback play;
+    property <PlaylistCardState> state: App.playlist-card-state(target, App.playlist-card-revision);
+    property <length> step: min(65px, self.width * 0.34);
+    border-radius: round ? self.width / 2 : 8px;
+    background: #000000a6;
+    if actions && state.can-like: HoverButton {
+        x: root.width / 2 - root.step - 20px;
+        icon: root.state.liked ? CIcons.liked : CIcons.like;
+        clicked => { App.playlist-card-action(PlaylistCardAction.like, root.target, root.title, 0px, 0px); }
+    }
+    Rectangle {
+        width: 50px;
+        height: 50px;
+        border-radius: 25px;
+        background: play-ta.has-hover ? Classic.accent-hover : Classic.accent-button;
+        Icon { size: 20px; source: CIcons.play18; colorize: #222222; }
+        play-ta := TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => {
+                if root.actions {
+                    App.playlist-card-action(PlaylistCardAction.play, root.target, root.title, 0px, 0px);
+                } else {
+                    root.play();
+                }
+            }
+        }
+    }
+    if actions: more := HoverButton {
+        x: root.width / 2 + root.step - 20px;
+        icon: CIcons.more;
+        clicked => { App.playlist-card-action(PlaylistCardAction.menu, root.target, root.title, more.absolute-position.x + 20px, more.absolute-position.y + 40px); }
+    }
+}
+
+// Карточка AlbumDataTemplate / ArtistDataTemplate: скругление 8, название 14/20, подпись 14.
+export component FeedCard inherits Rectangle {
+    in property <string> title;
+    in property <image> cover;
+    in property <bool> round;
+    in property <string> target;
+    in property <string> line2;
+    in property <string> line3;
+    // Сколько строк у описания; у альбомов и исполнителей подпись в одну строку.
+    in property <int> sub-lines: 1;
+    in property <bool> described;
+    // Жёлтая точка нового плейлиста.
+    in property <bool> fresh;
+    in property <image> fallback: @image-url("");
+    in property <length> size;
+    callback open;
+    callback play;
+    height: size + 88px;
+    Cover {
+        y: 0;
+        width: root.size;
+        height: root.size;
+        radius: root.round ? root.size / 2 : 8px;
+        background: self.source.width > 0 ? transparent : Classic.placeholder;
+        source: root.cover;
+    }
+    if root.cover.width == 0 && root.fallback.width > 0: Icon {
+        x: (root.size - 64px) / 2;
+        y: (root.size - 64px) / 2;
+        size: 64px;
+        source: root.fallback;
+        colorize: #6f6f6f;
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.open(); }
+        if ta.has-hover && root.size > 0: CardHover {
+            x: 0;
+            y: 0;
+            width: root.size;
+            height: root.size;
+            target: root.target;
+            title: root.title;
+            round: root.round;
+            actions: !root.round && root.target != "";
+            play => { root.play(); }
+        }
+    }
+    label := ClassicLabel {
+        y: root.size + 8.8px;
+        width: parent.width;
+        height: self.preferred-height > 26px ? 40px : 20px;
+        text: root.title;
+        wrap: word-wrap;
+        overflow: elide;
+        horizontal-alignment: root.round ? center : left;
+        font-family: Classic.font;
+        font-size: 14px;
+        font-weight: 600;
+        color: Classic.fg;
+    }
+    if root.fresh: Rectangle {
+        x: min(root.width - 6px, label.preferred-width + 6px);
+        y: label.y + 8px;
+        width: 6px;
+        height: 6px;
+        border-radius: 3px;
+        background: Classic.dark ? Classic.accent : #0078d7;
+    }
+    second := ClassicLabel {
+        visible: root.line2 != "";
+        y: label.y + label.height + (root.sub-lines > 2 ? 0px : 3px);
+        width: parent.width;
+        height: root.line2 == "" ? 0px : min(root.sub-lines * 19px, self.preferred-height);
+        text: root.line2;
+        wrap: root.sub-lines > 1 ? word-wrap : no-wrap;
+        overflow: elide;
+        horizontal-alignment: root.round ? center : left;
+        font-family: Classic.font;
+        font-size: 14px;
+        color: root.round ? Classic.fg : Classic.gray;
+    }
+    if root.line3 != "": ClassicLabel {
+        y: second.y + second.height + (root.sub-lines > 2 ? 8px : root.described ? 2.4px : 1px);
+        width: parent.width;
+        text: root.line3;
+        overflow: elide;
+        horizontal-alignment: root.round ? center : left;
+        font-family: Classic.font;
+        font-size: root.described ? 14px : 12px;
+        color: root.round ? Classic.fg : Classic.gray;
+    }
+}
+
+component CardsBlock inherits VerticalLayout {
+    in property <LBlock> block;
+    in property <int> index;
+    in property <int> cols;
+    in property <bool> near;
+    in property <bool> hot;
+    padding-bottom: 24px;
+    FeedHeader {
+        title: block.title;
+        desc: block.desc;
+        more: block.more;
+        face: block.kind == "PERSONAL" ? App.avatar : @image-url("");
+        open => { App.landing-header(root.index); }
+    }
+    if block.tabs.length > 0: HorizontalLayout {
+        padding-bottom: 20px;
+        spacing: 24px;
+        alignment: start;
+        for t[k] in block.tabs: ClassicLabel {
+            text: t.title;
+            font-family: Classic.font;
+            font-size: 15px;
+            color: k == block.tab ? Classic.fg : Classic.gray;
+            TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => {
+                    car.first = 0;
+                    App.landing-subtab(root.index, k);
+                }
+            }
+        }
+    }
+    car := Carousel {
+        height: App.feed-height(root.index, self.card / 1px, block.cards.length);
+        cover-h: self.card;
+        count: block.cards.length;
+        cols: root.cols;
+        hot: root.hot;
+        for k in near ? car.shown : 0: FeedCard {
+            property <int> i: car.from + k;
+            property <length> inset: block.kind == "PERSONAL" ? 2.4px : 0px;
+            x: car.shift + i * (car.card + car.gap) + inset;
+            y: inset * 1.7;
+            width: car.card - 2 * inset;
+            size: car.card - 2 * inset;
+            title: block.cards[i].title;
+            cover: block.cards[i].cover;
+            round: block.cards[i].round;
+            target: block.cards[i].playlist-target;
+            line2: block.cards[i].subtitle;
+            line3: block.cards[i].sub2;
+            sub-lines: block.cards[i].extra == "3" ? 3 : block.cards[i].extra == "2" ? 2 : 1;
+            described: block.cards[i].extra != "";
+            fresh: block.kind == "PERSONAL" && block.cards[i].pos != "";
+            fallback: block.cards[i].playlist-target == "" || block.cards[i].round ? @image-url("") : CIcons.playlists;
+            open => { App.landing-open(root.index, i); }
+            play => { App.landing-play(root.index, i); }
+        }
+    }
+}
+
+// Баннеры PromotionsMainBlock: не уже 470, картинка 3:2, рубрика 12 и название 20.
+component PromoBlock inherits VerticalLayout {
+    in property <LBlock> block;
+    in property <int> index;
+    in property <bool> near;
+    in property <bool> hot;
+    padding-bottom: 72px;
+    FeedHeader { title: block.title; desc: block.desc; more: block.more; open => { App.landing-header(root.index); } }
+    car := Carousel {
+        height: self.card / 1.5 + 60px;
+        cover-h: self.card / 1.5;
+        count: block.cards.length;
+        cols: max(1, floor((self.width + 20px) / 490px));
+        hot: root.hot;
+        for k in near ? car.shown : 0: Rectangle {
+            property <int> i: car.from + k;
+            property <LCard> c: block.cards[i];
+            x: car.shift + i * (car.card + car.gap);
+            y: 0;
+            width: car.card;
+            Rectangle {
+                y: 0;
+                width: car.card;
+                height: car.card / 1.5;
+                border-radius: 8px;
+                clip: true;
+                background: Classic.dark ? #343434 : #e5e5e5;
+                Image {
+                    width: parent.width;
+                    height: parent.height;
+                    source: c.cover;
+                    image-fit: contain;
+                }
+            }
+            TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { App.landing-open(root.index, i); } }
+            ClassicLabel {
+                x: 0;
+                y: car.card / 1.5 + 13px;
+                text: c.extra;
+                font-family: Classic.font;
+                font-size: 12px;
+                letter-spacing: 1px;
+                color: #0078d7;
+            }
+            ClassicLabel {
+                x: 0;
+                y: car.card / 1.5 + 30px;
+                width: car.card;
+                text: c.title;
+                overflow: elide;
+                font-family: Classic.font;
+                font-size: 20px;
+                color: Classic.fg;
+            }
+        }
+    }
+}
+
+// «Подборки»: картинка и название посередине в её нижней трети.
+component MixesBlock inherits VerticalLayout {
+    in property <LBlock> block;
+    in property <int> index;
+    in property <int> cols;
+    in property <bool> near;
+    in property <bool> hot;
+    padding-bottom: 24px;
+    FeedHeader { title: block.title; desc: block.desc; more: block.more; open => { App.landing-header(root.index); } }
+    car := Carousel {
+        height: self.card;
+        cover-h: self.card;
+        count: block.cards.length;
+        cols: root.cols;
+        hot: root.hot;
+        for k in near ? car.shown : 0: Rectangle {
+            property <int> i: car.from + k;
+            x: car.shift + i * (car.card + car.gap);
+            y: 0;
+            width: car.card;
+            height: car.card;
+            Cover {
+                radius: 8px;
+                background: self.source.width > 0 ? transparent : Classic.placeholder;
+                source: block.cards[i].cover;
+            }
+            TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { App.landing-open(root.index, i); } }
+            ClassicLabel {
+                x: 8px;
+                y: car.card * 0.7;
+                width: parent.width - 16px;
+                text: block.cards[i].title;
+                horizontal-alignment: center;
+                overflow: elide;
+                font-family: Classic.font;
+                font-size: 15px;
+                font-weight: 600;
+                color: #ffffff;
+            }
+        }
+    }
+}
+
+// Строка чарта на «Главном»: место, обложка 48, название над исполнителем.
+export component FeedTrack inherits Rectangle {
+    in property <bool> current;
+    in property <TrackItem> item;
+    in property <string> pos;
+    in property <int> trend;
+    in property <string> block;
+    in property <int> index;
+    callback play;
+    callback like;
+    property <bool> liked: App.track-liked(item.id, App.likes-revision);
+    property <bool> hot: ta.has-hover || artist-links.hovered || artist-plain.has-hover || like.hovered || more.hovered;
+    property <length> lead: pos != "" ? 30px : 6px;
+    height: 60px;
+    background: current ? Classic.row-current : hot ? Classic.row-hover : transparent;
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.play(); }
+        pointer-event(e) => {
+            if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
+                App.row-menu(root.block, root.index, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+    }
+    if pos != "": PlaceMark { x: 0; y: 0; pos: root.pos; trend: root.trend; }
+    Rectangle {
+        x: root.lead;
+        width: 48px;
+        height: 48px;
+        Cover {
+            radius: 4px;
+            background: self.source.width > 0 ? transparent : Classic.placeholder;
+            source: item.cover;
+        }
+        if root.hot || root.current: Rectangle {
+            border-radius: 4px;
+            background: #222222cc;
+            if root.hot: PlayBadge { pause: root.current && App.playing; }
+            if !root.hot: PlayingDot { }
+        }
+    }
+    HorizontalLayout {
+        x: root.lead + 64px;
+        y: 12px;
+        width: root.width - self.x - 100px;
+        height: 19px;
+        alignment: start;
+        ClassicLabel {
+            max-width: self.preferred-width;
+            text: item.title;
+            overflow: elide;
+            font-family: Classic.font;
+            font-size: 14px;
+            color: item.available ? Classic.fg : Classic.gray;
+        }
+        if item.version != "": ClassicLabel {
+            max-width: self.preferred-width;
+            text: " " + item.version;
+            overflow: elide;
+            font-family: Classic.font;
+            font-size: 14px;
+            color: Classic.gray;
+        }
+        if item.explicit: Rectangle {
+            width: 19px;
+            ExplicitMark { x: 8px; }
+        }
+    }
+    artist-links := ArtistLinks {
+        visible: item.artist-names.length > 0;
+        x: root.lead + 64px;
+        y: 31.2px;
+        width: min(self.content-width, root.width - self.x - 100px);
+        height: 19px;
+        names: item.artist-names;
+        font-family: Classic.font;
+        font-size: 14px;
+        font-weight: 400;
+        ink: Classic.gray;
+        ink-hover: Classic.fg;
+        clicked(i) => { App.row-open-artist(root.block, root.index, i); }
+    }
+    artist-plain := ClassicLabel {
+        visible: item.artist-names.length == 0;
+        x: root.lead + 64px;
+        y: 31.2px;
+        width: min(self.preferred-width, root.width - self.x - 100px);
+        text: item.artists;
+        overflow: elide;
+        font-family: Classic.font;
+        font-size: 14px;
+        color: self.has-hover ? Classic.fg : Classic.gray;
+        clicked => { App.row-open-artist(root.block, root.index, 0); }
+    }
+    if !hot: ClassicLabel {
+        x: root.width - 48.4px;
+        width: 56px;
+        text: item.duration;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        font-family: Classic.font;
+        font-size: 15px;
+        color: Classic.gray;
+    }
+    if liked && !hot: Icon {
+        x: root.width - 68.8px;
+        size: 20px;
+        source: CIcons.liked;
+        colorize: Classic.gray;
+    }
+    like := CommandButton {
+        visible: root.hot;
+        x: root.width - 76.8px;
+        icon: root.liked ? CIcons.liked : CIcons.like;
+        clicked => { root.like(); }
+    }
+    more := CommandButton {
+        visible: root.hot;
+        x: root.width - 38.8px;
+        icon: CIcons.more;
+        clicked => { App.row-menu(root.block, root.index, self.absolute-position.x + 18px, self.absolute-position.y + 36px); }
+    }
+}
+
+// ChartMainScreenBlock: десять треков в две колонки через 20.
+component TracksBlock inherits VerticalLayout {
+    in property <LBlock> block;
+    in property <int> index;
+    in property <bool> near;
+    property <bool> chart: block.kind == "CHART_TRACKS";
+    property <int> count: min(10, chart ? block.chart.length : block.tracks.length);
+    padding-bottom: 32px;
+    FeedHeader { title: block.title; desc: block.desc; more: block.more; open => { App.landing-header(root.index); } }
+    grid := Rectangle {
+        property <length> col-w: (self.width - 20px) / 2;
+        property <int> rows: ceil(root.count / 2);
+        height: self.rows * 60px;
+        for i in near ? root.count : 0: FeedTrack {
+            x: i < grid.rows ? 0px : grid.col-w + 20px;
+            y: mod(i, max(1, grid.rows)) * 60px;
+            width: grid.col-w;
+            item: root.chart ? root.block.chart[i].item : root.block.tracks[i];
+            pos: root.chart ? root.block.chart[i].pos : "";
+            trend: root.chart ? root.block.chart[i].trend : 0;
+            block: "L" + root.index;
+            index: i;
+            play => { App.landing-play(root.index, i); }
+            like => { App.landing-like(root.index, i); }
+        }
+    }
+}
+
+// Группа «Жанров», «Настроений» или «Занятий»: заголовок и строки-ссылки на метатеги.
+component TagsBlock inherits VerticalLayout {
+    in property <LBlock> block;
+    in property <int> index;
+    padding-top: index == 0 ? 16px : 0;
+    padding-bottom: 26px;
+    if block.title != "": Rectangle {
+        height: 53px;
+        ClassicLabel {
+            x: 0;
+            y: 0;
+            height: 48px;
+            text: block.title;
+            vertical-alignment: center;
+            font-family: Classic.font;
+            font-size: 20px;
+            font-weight: 700;
+            color: Classic.fg;
+        }
+    }
+    for c[i] in block.cards: Rectangle {
+        height: 40px;
+        background: ta.has-hover ? Classic.row-hover : transparent;
+        ClassicLabel {
+            x: 0;
+            width: parent.width;
+            text: c.title;
+            vertical-alignment: center;
+            overflow: elide;
+            font-family: Classic.font;
+            font-size: 17px;
+            color: Classic.fg;
+        }
+        ta := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { App.landing-open(root.index, i); } }
+    }
+}
+
+component FeedBlock inherits VerticalLayout {
+    in property <LBlock> block;
+    in property <int> index;
+    in property <int> cols;
+    // Курсор и видимая часть — в координатах колонки блоков.
+    in property <bool> pointer-in;
+    in property <length> pointer-y;
+    in property <length> view-y;
+    in property <length> view-height;
+    property <bool> near: self.y < view-y + view-height + 300px && self.y + self.height > view-y - 300px;
+    property <bool> hot: pointer-in && pointer-y >= self.y && pointer-y < self.y + self.height;
+    property <string> k: block.kind;
+    property <bool> cards: k == "CARDS" || k == "PERSONAL" || k == "IN_STYLE" || k == "CHART_ALBUMS" || k == "NEW_RELEASES" || k == "EDITORIAL_NEW_RELEASES";
+    property <bool> tracks: k == "SMART_OPEN_PLAYLIST" || k == "OPEN_PLAYLIST" || k == "NON_MUSIC_OPEN_PLAYLIST" || k == "CHART_TRACKS";
+    if cards: CardsBlock { block: root.block; index: root.index; cols: root.cols; near: root.near; hot: root.hot; }
+    if k == "CLASSIC_MIXES": MixesBlock { block: root.block; index: root.index; cols: root.cols; near: root.near; hot: root.hot; }
+    if k == "CLASSIC_TAGS": TagsBlock { block: root.block; index: root.index; }
+    if k == "EDITORIAL_PROMOTIONS": PromoBlock { block: root.block; index: root.index; near: root.near; hot: root.hot; }
+    if tracks: TracksBlock { block: root.block; index: root.index; near: root.near; }
+    if k == "TABS": HorizontalLayout {
+        padding-bottom: 28px;
+        spacing: 24px;
+        alignment: start;
+        for t[i] in App.landing-tabs: ClassicLabel {
+            text: t.title;
+            font-family: Classic.font;
+            font-size: 20px;
+            font-weight: i == App.landing-tab ? 700 : 400;
+            color: i == App.landing-tab ? Classic.fg : Classic.gray;
+            TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { App.landing-select-tab(i); }
+            }
+        }
+    }
+    // Блоки новее 4.54 остаются современными.
+    if !cards && !tracks && k != "EDITORIAL_PROMOTIONS" && k != "CLASSIC_MIXES" && k != "CLASSIC_TAGS" && k != "TABS": BlockView {
+        block: root.block;
+        index: root.index;
+        pointer-in: root.hot;
+        pointer-y: 0;
+        view-y: root.near ? 0px : 100000px;
+        view-height: root.view-height;
+    }
+}
+
+export component ClassicHome inherits Rectangle {
+    in property <length> window-width;
+    property <length> content-w: min(1268px, self.width - 80px);
+    property <int> cols: window-width < 800px ? 3 : window-width < 1280px ? 4 : 6;
+    property <string> page-title: App.landing-title;
+    changed page-title => { flick.content-y = 0; }
+    flick := Flickable {
+        mouse-drag-pan-enabled: false;
+        width: root.width;
+        height: root.height;
+        content-height: col.preferred-height;
+        hover := TouchArea {
+            x: (root.width - root.content-w) / 2;
+            width: root.content-w;
+            col := VerticalLayout {
+                padding-top: 42px;
+                padding-bottom: 40px;
+                alignment: start;
+                Rectangle {
+                    height: 121.6px;
+                    PageTitle {
+                        x: 0;
+                        y: 0;
+                        width: parent.width - 60px;
+                        text: App.landing-title;
+                    }
+                    if App.page != Page.landing: CommandButton {
+                        x: parent.width - 40px;
+                        y: 30px;
+                        icon: CIcons.refresh;
+                        clicked => { App.refresh-page(); }
+                    }
+                }
+                if App.landing-loading: Rectangle {
+                    height: 400px;
+                    for i in root.cols: Shimmer {
+                        property <length> card: (root.content-w - (root.cols - 1) * 20px) / root.cols;
+                        x: i * (self.card + 20px);
+                        y: 0;
+                        width: self.card;
+                        height: self.card;
+                        border-radius: 8px;
+                    }
+                }
+                for b[i] in App.landing-blocks: FeedBlock {
+                    block: b;
+                    index: i;
+                    cols: root.cols;
+                    view-y: -flick.content-y;
+                    view-height: flick.height;
+                    pointer-in: hover.has-hover;
+                    pointer-y: hover.mouse-y;
+                }
+            }
+        }
+    }
+    ScrollBar {
+        content-y <=> flick.content-y;
+        content-height: flick.content-height;
+    }
+}

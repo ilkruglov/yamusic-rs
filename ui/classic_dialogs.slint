@@ -1,0 +1,572 @@
+// Классические окна: текст песни, выбор плейлиста, название и удаление плейлиста, эквалайзер,
+// страница горячих клавиш. Размеры сняты с 4.54.
+
+import { Cover, Field, Icon, ScrollBar } from "widgets.slint";
+import { App, Dialogs, T } from "state.slint";
+import { Classic, ClassicLabel, CIcons, Combo, PageTitle } from "classic_base.slint";
+
+component DialogButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    callback clicked;
+    height: 32px;
+    border-width: ta.has-hover && enabled ? 1.6px : 0px;
+    border-color: Classic.fg.with-alpha(0.4);
+    background: Classic.fg.with-alpha(ta.pressed ? 0.4 : 0.2);
+    ClassicLabel {
+        text: root.text;
+        font-family: Classic.font;
+        font-size: 14px;
+        color: Classic.fg.with-alpha(root.enabled ? 1 : 0.2);
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+}
+
+component DialogField inherits Rectangle {
+    in property <string> hint;
+    in property <bool> multiline;
+    in-out property <string> text <=> field.text;
+    callback edited(string);
+    callback accepted(string);
+    callback escape();
+    public function take-focus() { field.focus(); }
+    border-width: field.has-focus ? 1.6px : 0.8px;
+    border-color: field.has-focus ? Classic.indicator : Classic.fg.with-alpha(0.6);
+    background: field.has-focus ? (Classic.dark ? #000000 : #ffffff) : transparent;
+    clip: true;
+    TouchArea {
+        mouse-cursor: MouseCursor.text;
+        clicked => { field.focus(); }
+    }
+    if field.text == "": ClassicLabel {
+        x: 11px;
+        y: 5px;
+        text: root.hint;
+        font-family: Classic.font;
+        font-size: 14px;
+        color: Classic.fg.with-alpha(0.6);
+    }
+    field := Field {
+        x: 11px;
+        y: 5px;
+        width: parent.width - 22px;
+        height: parent.height - 10px;
+        single-line: !root.multiline;
+        wrap: root.multiline ? word-wrap : no-wrap;
+        font-family: Classic.font;
+        font-size: 14px;
+        color: Classic.fg;
+        edited => { root.edited(self.text); }
+        accepted => { root.accepted(self.text); }
+        escape => { root.escape(); }
+    }
+}
+
+// Затемнение и окно ContentDialog по центру.
+component Dialog inherits Rectangle {
+    in property <length> w;
+    in property <length> h;
+    out property <length> bw: box.width;
+    out property <length> bh: box.height;
+    background: Classic.dark ? #00000099 : #ffffff99;
+    TouchArea {
+        scroll-event(e) => { accept }
+    }
+    box := Rectangle {
+        x: round((root.width - self.width) / 2 / 1px) * 1px;
+        y: round((root.height - self.height) / 2 / 1px) * 1px;
+        width: min(root.w, root.width - 16px);
+        height: min(root.h, root.height - 16px);
+        background: Classic.dark ? #1f1f1f : #f2f2f2;
+        border-width: 0.8px;
+        border-color: Classic.fg.with-alpha(0.2);
+        clip: true;
+        @children
+    }
+}
+
+component DialogTitle inherits ClassicLabel {
+    x: 24px;
+    y: 19.2px;
+    height: 27.2px;
+    overflow: elide;
+    font-family: Classic.font;
+    font-size: 20px;
+    color: Classic.fg;
+}
+
+// TrackLyricsDialog: шапка 98 с обложкой 74, под ней прокручиваемый текст.
+export component ClassicLyrics inherits Dialog {
+    w: max(320px, min(548px, max(Dialogs.lyrics-width + 26px, 100px + max(title.preferred-width, artists.preferred-width) + 14px)));
+    h: max(430px, min(600px, 98px + lines.preferred-height + 24px));
+    Cover {
+        x: 12px;
+        y: 12px;
+        width: 74px;
+        height: 74px;
+        radius: 0px;
+        background: Classic.placeholder;
+        drop-shadow-blur: 10px;
+        drop-shadow-offset-y: 5px;
+        drop-shadow-color: #0000002b;
+        source: Dialogs.lyrics-cover;
+    }
+    ClassicLabel {
+        x: 100px;
+        y: 17px;
+        text: T.t("Трек");
+        font-family: Classic.font;
+        font-size: 12px;
+        color: Classic.gray;
+    }
+    title := ClassicLabel {
+        x: 100px;
+        y: 37px;
+        width: root.bw - self.x - 12px;
+        text: Dialogs.lyrics-title;
+        overflow: elide;
+        font-family: Classic.font;
+        font-size: 16px;
+        font-weight: 600;
+        color: Classic.fg;
+    }
+    artists := ClassicLabel {
+        x: 100px;
+        y: 61px;
+        width: root.bw - self.x - 12px;
+        text: Dialogs.lyrics-artists;
+        overflow: elide;
+        font-family: Classic.font;
+        font-size: 14px;
+        color: self.has-hover ? Classic.fg : #777777;
+        clicked => {
+            Dialogs.lyrics-open = false;
+            Dialogs.lyrics-artist();
+        }
+    }
+    flick := Flickable {
+        mouse-drag-pan-enabled: false;
+        y: 98px;
+        height: root.bh - 98px;
+        content-height: lines.preferred-height + 24px;
+        lines := VerticalLayout {
+            x: 12px;
+            y: 12px;
+            width: flick.width - 24px;
+            alignment: start;
+            ClassicLabel {
+                text: Dialogs.lyrics-loading ? T.t("Загрузка") : Dialogs.lyrics-text != "" ? Dialogs.lyrics-text : T.t("Для этого трека текста пока нет");
+                wrap: word-wrap;
+                font-size: 14px;
+                color: Classic.fg;
+            }
+            if !Dialogs.lyrics-loading && Dialogs.lyrics-writers != "": ClassicLabel {
+                text: "\n" + T.t("Авторы: ") + Dialogs.lyrics-writers;
+                wrap: word-wrap;
+                font-size: 12px;
+                color: Classic.sub;
+            }
+            if !Dialogs.lyrics-loading && Dialogs.lyrics-text != "": HorizontalLayout {
+                padding-top: 19px;
+                padding-bottom: 19px;
+                alignment: start;
+                ClassicLabel {
+                    text: T.t("Нашли ошибку в тексте?") + " ";
+                    horizontal-stretch: 0;
+                    font-size: 14px;
+                    color: Classic.fg;
+                }
+                ClassicLabel {
+                    text: T.t("Сообщите нам");
+                    horizontal-stretch: 0;
+                    font-size: 14px;
+                    color: self.has-hover ? Classic.sub : Classic.indicator;
+                    clicked => { App.account-action("support"); }
+                }
+            }
+        }
+    }
+    ScrollBar {
+        y: 98px;
+        height: root.bh - 98px;
+        content-y <=> flick.content-y;
+        content-height: flick.content-height;
+    }
+    Rectangle {
+        x: root.bw - 30px;
+        y: 0;
+        width: 30px;
+        height: 30px;
+        background: close-ta.has-hover ? Classic.popup-hover : transparent;
+        Icon { size: 14px; source: CIcons.close; colorize: Classic.fg; }
+        close-ta := TouchArea { clicked => { Dialogs.lyrics-open = false; } }
+    }
+}
+
+// PlaylistSelectorDialog.
+export component ClassicPicker inherits Dialog {
+    w: 400px;
+    h: 600px;
+    property <bool> named: field.text != "";
+    init => {
+        field.text = "";
+        field.take-focus();
+    }
+    DialogTitle {
+        width: root.bw - 48px;
+        text: T.t("Добавить в плейлист");
+    }
+    field := DialogField {
+        x: 24.8px;
+        y: 66.4px;
+        width: root.bw - 89.6px;
+        height: 32.8px;
+        hint: T.t("Создать или найти плейлист");
+        edited(text) => { Dialogs.picker-filter(text); }
+        accepted(text) => { Dialogs.picker-create(text); }
+        escape => { Dialogs.picker-open = false; }
+    }
+    Rectangle {
+        x: root.bw - 56.8px;
+        y: 66.4px;
+        width: 32px;
+        height: 32px;
+        background: add-ta.has-hover && root.named ? Classic.fg.with-alpha(0.3) : Classic.fg.with-alpha(0.2);
+        Icon {
+            size: 16px;
+            source: CIcons.plus;
+            colorize: Classic.fg.with-alpha(root.named ? 1 : 0.4);
+        }
+        add-ta := TouchArea {
+            enabled: root.named;
+            clicked => { Dialogs.picker-create(field.text); }
+        }
+    }
+    flick := Flickable {
+        mouse-drag-pan-enabled: false;
+        x: 24.8px;
+        y: 107.2px;
+        width: root.bw - 49.6px;
+        height: root.bh - 184px;
+        content-height: Dialogs.picker.length * 48.8px + 16px;
+        for p[i] in Dialogs.picker: Rectangle {
+            y: 8px + i * 48.8px;
+            height: 48.8px;
+            background: row-ta.has-hover ? Classic.popup-hover : transparent;
+            row-ta := TouchArea { clicked => { Dialogs.picker-pick(p.id); } }
+            Rectangle {
+                x: 0;
+                width: 40px;
+                height: 40px;
+                background: Classic.placeholder;
+                Icon { size: 24px; source: CIcons.playlists; colorize: Classic.gray; }
+                if p.cover.width > 0: Image {
+                    width: 100%;
+                    height: 100%;
+                    source: p.cover;
+                    image-fit: cover;
+                }
+            }
+            ClassicLabel {
+                x: 54.4px;
+                y: 2.4px;
+                width: parent.width - self.x - 34px;
+                text: p.title;
+                overflow: elide;
+                font-family: Classic.font;
+                font-size: 14px;
+                font-weight: 600;
+                color: Classic.button-fg;
+            }
+            ClassicLabel {
+                x: 54.4px;
+                y: 20px;
+                width: parent.width - self.x - 34px;
+                text: p.line2;
+                overflow: elide;
+                font-family: Classic.font;
+                font-size: 13px;
+                color: Classic.gray;
+            }
+            if p.liked: Icon {
+                x: parent.width - 34px;
+                size: 20px;
+                source: CIcons.check;
+                colorize: Classic.gray;
+            }
+        }
+    }
+    ScrollBar {
+        y: flick.y;
+        height: flick.height;
+        content-y <=> flick.content-y;
+        content-height: flick.content-height;
+    }
+    DialogButton {
+        x: root.bw - 175.2px;
+        y: root.bh - 60.8px;
+        width: 150.4px;
+        height: 36.8px;
+        text: T.t("Отмена");
+        clicked => { Dialogs.picker-open = false; }
+    }
+}
+
+// Название и описание плейлиста, вопрос перед удалением.
+export component ClassicPrompt inherits Dialog {
+    property <bool> asks: Dialogs.prompt == "delete";
+    property <bool> long: Dialogs.prompt == "describe";
+    w: 400px;
+    h: content.y + content.preferred-height + (asks ? 24px : (long ? 108px : 40px) + 24px) + 56px;
+    init => {
+        field.text = Dialogs.prompt-value;
+        if !root.asks { field.take-focus(); }
+    }
+    DialogTitle {
+        width: root.bw - 48px;
+        text: Dialogs.prompt == "create" ? T.t("Новый плейлист")
+            : Dialogs.prompt == "rename" ? T.t("Переименование")
+            : Dialogs.prompt == "describe" ? T.t("Описание плейлиста") : T.t("Удаление плейлиста");
+    }
+    content := ClassicLabel {
+        x: 24px;
+        y: 58px;
+        width: root.bw - 48px;
+        text: Dialogs.prompt == "create" ? T.t("Придумайте название") : Dialogs.prompt-text;
+        wrap: word-wrap;
+        font-family: Classic.font;
+        font-size: 14px;
+        color: Classic.fg;
+    }
+    field := DialogField {
+        visible: !root.asks;
+        x: 24px;
+        y: content.y + content.preferred-height + 8px;
+        width: root.bw - 48px;
+        height: root.long ? 100px : 32px;
+        multiline: root.long;
+        accepted(text) => {
+            if root.long || text != "" { Dialogs.prompt-accept(text); }
+        }
+        escape => { Dialogs.prompt = ""; }
+    }
+    DialogButton {
+        x: 24px;
+        y: root.bh - 56px;
+        width: (root.bw - 56px) / 2;
+        enabled: root.asks || root.long || field.text != "";
+        text: root.asks ? T.t("Удалить") : Dialogs.prompt == "rename" ? T.t("Переименовать") : T.t("ОК");
+        clicked => { Dialogs.prompt-accept(field.text); }
+    }
+    DialogButton {
+        x: root.bw / 2 + 4px;
+        y: root.bh - 56px;
+        width: (root.bw - 56px) / 2;
+        text: T.t("Отмена");
+        clicked => { Dialogs.prompt = ""; }
+    }
+}
+
+component Band inherits Rectangle {
+    in property <float> value;
+    callback changed(float);
+    property <length> top: (1 - (root.value + 12) / 24) * (root.height - 10px);
+    function pick(y: length) {
+        root.changed((1 - max(0, min(1, (y - 5px) / (root.height - 10px)))) * 24 - 12);
+    }
+    width: 34.4px;
+    Rectangle { width: 2px; background: Classic.fg.with-alpha(0.4); }
+    Rectangle {
+        y: root.top + 5px;
+        width: 2px;
+        height: parent.height - self.y;
+        background: Classic.accent;
+    }
+    Rectangle {
+        y: root.top;
+        width: 10px;
+        height: 10px;
+        border-radius: 5px;
+        border-width: 2px;
+        border-color: Classic.accent;
+        background: Classic.popup-bg;
+    }
+    TouchArea {
+        pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down { root.pick(self.mouse-y); }
+            if e.button == PointerEventButton.right && e.kind == PointerEventKind.down { root.changed(0); }
+        }
+        moved => { if self.pressed { root.pick(self.mouse-y); } }
+        scroll-event(e) => {
+            root.changed(max(-12, min(12, root.value + (e.delta-y > 0 ? 1 : -1))));
+            accept
+        }
+    }
+}
+
+component SmallText inherits ClassicLabel {
+    font-family: Classic.font;
+    font-size: 9px;
+    color: Classic.fg;
+}
+
+// EqualizerFlyout. Частоты и пресеты — нашего эквалайзера.
+export component ClassicEqualizer inherits Rectangle {
+    property <[string]> freqs: ["60", "170", "310", "600", "1 k", "3 k", "6 k", "12 k", "14 k", "16 k"];
+    width: 444.8px;
+    height: 317.6px;
+    background: Classic.popup-bg;
+    TouchArea { }
+    ClassicLabel {
+        x: 38.4px;
+        y: 33.6px;
+        text: T.t("Эквалайзер");
+        font-family: Classic.font;
+        font-size: 12px;
+        color: Classic.fg;
+    }
+    Rectangle {
+        x: 38.4px;
+        y: 60.8px;
+        width: 88px;
+        height: 20px;
+        Rectangle {
+            x: 0;
+            width: 44px;
+            height: 20px;
+            border-radius: 10px;
+            border-width: App.eq-on ? 0px : 2px;
+            border-color: Classic.fg.with-alpha(0.8);
+            background: App.eq-on ? Classic.indicator : transparent;
+            Rectangle {
+                x: App.eq-on ? 29px : 5px;
+                width: 10px;
+                height: 10px;
+                border-radius: 5px;
+                background: App.eq-on ? #ffffff : Classic.fg.with-alpha(0.8);
+            }
+        }
+        ClassicLabel {
+            x: 56px;
+            text: App.eq-on ? T.t("Вкл") : T.t("Выкл");
+            vertical-alignment: center;
+            font-family: Classic.font;
+            font-size: 14px;
+            color: Classic.fg;
+        }
+        TouchArea { clicked => { App.eq-toggle(); } }
+    }
+    SmallText { x: 38.4px; y: 111.2px; text: "+12 dB"; }
+    SmallText { x: 38.4px; y: 176px; text: "0 dB"; }
+    SmallText { x: 38.4px; y: 240px; text: "-12 dB"; }
+    for g[i] in App.eq-gains: Band {
+        x: 68.4px + i * 34.4px;
+        y: 111.2px;
+        height: 139.2px;
+        value: g;
+        changed(v) => { App.eq-set-band(i, v); }
+    }
+    for f[i] in root.freqs: SmallText {
+        x: 68.4px + i * 34.4px;
+        y: 268px;
+        width: 34.4px;
+        horizontal-alignment: center;
+        text: f;
+    }
+    ClassicLabel {
+        x: 206.4px;
+        y: 33.6px;
+        text: T.t("Настройки");
+        font-family: Classic.font;
+        font-size: 12px;
+        color: Classic.fg;
+    }
+    Combo {
+        id: "eq";
+        x: 206.4px;
+        y: 55.2px;
+        width: 206.4px;
+        options: App.eq-presets;
+        selected: App.eq-preset;
+    }
+}
+
+// HotKeysPage: клавиша меняется щелчком по ней.
+export component ClassicHotkeys inherits Rectangle {
+    property <length> content-w: min(1280px, self.width - 64px);
+    property <length> left: round((self.width - content-w) / 2 / 1px) * 1px;
+    background: Classic.page-bg;
+    TouchArea { }
+    flick := Flickable {
+        mouse-drag-pan-enabled: false;
+        content-height: list.y + list.preferred-height + 80px;
+        PageTitle {
+            x: root.left;
+            y: 41.6px;
+            width: root.content-w;
+            text: T.t("Горячие клавиши");
+        }
+        list := VerticalLayout {
+            x: root.left;
+            y: 183.2px;
+            width: root.content-w;
+            alignment: start;
+            for item[i] in App.shortcuts: Rectangle {
+                height: 44px;
+                HorizontalLayout {
+                    x: 0;
+                    width: 200px;
+                    alignment: start;
+                    spacing: 8px;
+                    for k[slot] in item.keys: Rectangle {
+                        property <bool> waiting: App.shortcut-row == i && App.shortcut-slot == slot;
+                        y: 6px;
+                        height: 32px;
+                        width: max(40px, label.preferred-width + 20px);
+                        border-width: waiting ? 1.6px : 0.8px;
+                        border-color: waiting ? Classic.indicator : Classic.fg.with-alpha(key-ta.has-hover ? 0.8 : 0.4);
+                        label := ClassicLabel {
+                            text: waiting ? "…" : k;
+                            font-family: Classic.font;
+                            font-size: 14px;
+                            font-weight: 600;
+                            color: Classic.fg;
+                        }
+                        key-ta := TouchArea {
+                            clicked => {
+                                App.shortcut-row = i;
+                                App.shortcut-slot = slot;
+                            }
+                        }
+                    }
+                }
+                ClassicLabel {
+                    x: 216px;
+                    width: parent.width - self.x;
+                    text: item.title;
+                    overflow: elide;
+                    vertical-alignment: center;
+                    font-family: Classic.font;
+                    font-size: 15px;
+                    color: Classic.fg;
+                }
+            }
+            Rectangle { height: 24px; }
+            HorizontalLayout {
+                alignment: start;
+                DialogButton {
+                    width: 150px;
+                    text: T.t("Сбросить");
+                    clicked => { App.shortcuts-reset(); }
+                }
+            }
+        }
+    }
+    ScrollBar {
+        content-y <=> flick.content-y;
+        content-height: flick.content-height;
+    }
+}

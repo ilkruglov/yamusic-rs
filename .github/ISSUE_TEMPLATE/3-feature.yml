@@ -1,0 +1,54 @@
+name: Идея
+description: Чего не хватает в RS
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Главное правило проекта — быть копией официального приложения, только лёгкой. Поэтому быстрее всего берутся идеи, которые уже есть в оригинале. Своё сверх оригинала тоже бывает (классическое оформление, статус в Discord), но такое лучше сначала обсудить в [идеях](https://github.com/SpolzerMod/yamusic-rs/discussions/categories/ideas).
+
+  - type: dropdown
+    id: origin
+    attributes:
+      label: Это есть в официальном приложении?
+      options:
+        - Да, в приложении для компьютера
+        - Да, в приложении для Android
+        - Да, в веб-версии music.yandex.ru
+        - Да, в старом приложении из Microsoft Store
+        - Нет, это новая идея
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: platforms
+    attributes:
+      label: Где это нужно
+      options:
+        - label: Windows
+        - label: Linux
+        - label: Android
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Зачем
+      description: Что сейчас неудобно или невозможно сделать.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Как это должно работать
+      description: Если это есть в оригинале, приложите скриншот или запись экрана оттуда.
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Проверки
+      options:
+        - label: Похожих issue среди открытых и закрытых нет.
+          required: true

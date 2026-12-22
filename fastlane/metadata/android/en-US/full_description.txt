@@ -1,0 +1,12 @@
+Yandex Music RS recreates the official Yandex Music app: the same pages, fonts and colors. It is written in Rust and draws its own screen, so the APK is about 12 MB instead of 59, and the app uses about 100 MB of RAM instead of 235. In the background it takes 2% CPU, the official app takes 15–26%.
+
+What it does:
+• My Vibe, collection, search, podcasts and audiobooks, lyrics;
+• background playback controlled from the notification;
+• downloads tracks to the phone's Music folder with tags and cover art.
+
+This is an unofficial project, not affiliated with Yandex. You need a Yandex account, and a Plus subscription for full tracks, just like in the official app. Sign in with a code at ya.ru/device.
+
+Requires Android 8 or newer on 64-bit ARM.
+
+Source code and Windows and Linux builds: https://github.com/SpolzerMod/yamusic-rs

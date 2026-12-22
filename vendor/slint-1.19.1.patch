@@ -1,0 +1,1005 @@
+diff -ruN a/i-slint-compiler/builtin_elements.rs b/i-slint-compiler/builtin_elements.rs
+--- i-slint-compiler/builtin_elements.rs
++++ i-slint-compiler/builtin_elements.rs
+@@ -896,6 +896,8 @@
+         in property <ImageRendering> image-rendering;
+ 
+         @deprecated in property <angle> rotation-angle <=> transform-rotation;
++        /// A callback that's invoked on a press of the right mouse button.
++        callback right-clicked();
+     } }
+ 
+     item! { ClippedImage: ImageItem {
+@@ -1270,6 +1272,16 @@
+         in property <string> default-font-family;
+         /// The default font size used to render the text, when no size is specified via markup. If unset (or zero), the value falls back to the enclosing `Window`'s `default-font-size`.
+         in property <length> default-font-size;
++        /// The default font weight, when no weight is specified via markup. Zero falls back to the enclosing `Window`'s `default-font-weight`.
++        in property <int> font-weight;
++        /// The letter spacing, as for `Text`.
++        in property <length> letter-spacing;
++        /// What happens when the text overflows its area, as for `Text`.
++        /// \default clip
++        in property <TextOverflow> overflow;
++        /// How the text wraps, as for `Text`.
++        /// \default word-wrap
++        in property <TextWrap> wrap;
+         /// The horizontal alignment of the text.
+         in property <TextHorizontalAlignment> horizontal-alignment;
+         /// The color used for rendering links in the text.
+@@ -1300,6 +1312,13 @@
+         @shadowable out property <bool> has-selection { BuiltinFunction.StyledTextHasSelection }
+         /// A callback that's invoked when a link in the text is clicked. The parameter contains the clicked link as a string.
+         callback link-clicked(link: string);
++        /// `true` when the mouse is over the text.
++        out property <bool> has-hover;
++        /// A callback that's invoked when the text is clicked without a drag outside of a link.
++        /// Without it, the click on selectable text goes on to the items under it.
++        callback clicked();
++        /// A callback that's invoked on a press of the right mouse button.
++        callback right-clicked();
+ 
+         /// Selects the text between two UTF-8 byte offsets.
+         /// `anchor` is the end of the selection that stays put and `focus` the end the cursor moves to,
+diff -ruN a/i-slint-compiler/expression_tree.rs b/i-slint-compiler/expression_tree.rs
+--- i-slint-compiler/expression_tree.rs
++++ i-slint-compiler/expression_tree.rs
+@@ -1107,6 +1107,13 @@
+             || ty == Type::Invalid
+         {
+             self
++        } else if target_type == Type::StyledText && ty.can_convert(&Type::String) {
++            // A string is taken as plain text, without markdown.
++            Expression::FunctionCall {
++                function: BuiltinFunction::StringToStyledText.into(),
++                arguments: vec![self.maybe_convert_to(Type::String, node, diag, symbol_counters)],
++                source_location: node.map(|n| n.to_source_location()),
++            }
+         } else if ty.can_convert(&target_type) {
+             let from = match (ty, &target_type) {
+                 (Type::Brush, Type::Color) => match self {
+diff -ruN a/i-slint-compiler/passes/apply_default_properties_from_style.rs b/i-slint-compiler/passes/apply_default_properties_from_style.rs
+--- i-slint-compiler/passes/apply_default_properties_from_style.rs
++++ i-slint-compiler/passes/apply_default_properties_from_style.rs
+@@ -79,6 +79,10 @@
+                     });
+                 }
+                 "StyledText" => {
++                    elem.set_binding_if_not_set("wrap".into(), || {
++                        let e = crate::typeregister::BUILTIN.enums.TextWrap.clone();
++                        Expression::EnumerationValue(e.try_value_from_string("word-wrap").unwrap())
++                    });
+                     elem.set_binding_if_not_set("default-color".into(), || Expression::Cast {
+                         from: Expression::PropertyReference(NamedReference::new(
+                             &palette.root_element,
+diff -ruN a/i-slint-core/input.rs b/i-slint-core/input.rs
+--- i-slint-core/input.rs
++++ i-slint-core/input.rs
+@@ -1500,6 +1500,11 @@
+ }
+ 
+ impl MouseInputState {
++    /// Whether `item` has the mouse grab.
++    pub(crate) fn has_grab(&self, item: &ItemRc) -> bool {
++        self.grabbed && self.top_item().as_ref() == Some(item)
++    }
++
+     /// Return the item in the top of the stack
+     fn top_item(&self) -> Option<ItemRc> {
+         self.item_stack.last().and_then(|x| x.0.upgrade())
+diff -ruN a/i-slint-core/items/image.rs b/i-slint-core/items/image.rs
+--- i-slint-core/items/image.rs
++++ i-slint-core/items/image.rs
+@@ -9,7 +9,7 @@
+ */
+ use super::{
+     ImageFit, ImageHorizontalAlignment, ImageRendering, ImageTiling, ImageVerticalAlignment, Item,
+-    ItemConsts, ItemRc, RenderingResult,
++    ItemConsts, ItemRc, PointerEventButton, RenderingResult, VoidArg,
+ };
+ use crate::input::{
+     FocusEvent, FocusEventResult, InputEventFilterResult, InputEventResult, InternalKeyEvent,
+@@ -23,7 +23,7 @@
+ #[cfg(feature = "rtti")]
+ use crate::rtti::*;
+ use crate::window::WindowAdapter;
+-use crate::{Brush, Coord, Property};
++use crate::{Brush, Callback, Coord, Property};
+ use alloc::rc::Rc;
+ use const_field_offset::FieldOffsets;
+ use core::pin::Pin;
+@@ -43,6 +43,7 @@
+     pub image_fit: Property<ImageFit>,
+     pub image_rendering: Property<ImageRendering>,
+     pub colorize: Property<Brush>,
++    pub right_clicked: Callback<VoidArg>,
+     pub cached_rendering_data: CachedRenderingData,
+     animation: OnceBox<ImageAnimationSlot>,
+ }
+@@ -83,21 +84,29 @@
+ 
+     fn input_event_filter_before_children(
+         self: Pin<&Self>,
+-        _: &MouseEvent,
++        event: &MouseEvent,
+         _window_adapter: &Rc<dyn WindowAdapter>,
+         _self_rc: &ItemRc,
+         _: &mut super::MouseCursorInner,
+     ) -> InputEventFilterResult {
+-        InputEventFilterResult::ForwardAndIgnore
++        if is_right_press(event) && Self::FIELD_OFFSETS.right_clicked().apply_pin(self).has_handler() {
++            InputEventFilterResult::ForwardEvent
++        } else {
++            InputEventFilterResult::ForwardAndIgnore
++        }
+     }
+ 
+     fn input_event(
+         self: Pin<&Self>,
+-        _: &MouseEvent,
++        event: &MouseEvent,
+         _window_adapter: &Rc<dyn WindowAdapter>,
+         _self_rc: &ItemRc,
+         _: &mut super::MouseCursorInner,
+     ) -> InputEventResult {
++        if is_right_press(event) {
++            Self::FIELD_OFFSETS.right_clicked().apply_pin(self).call(&());
++            return InputEventResult::EventAccepted;
++        }
+         InputEventResult::EventIgnored
+     }
+ 
+@@ -214,6 +223,7 @@
+     pub horizontal_tiling: Property<ImageTiling>,
+     pub vertical_tiling: Property<ImageTiling>,
+ 
++    pub right_clicked: Callback<VoidArg>,
+     pub cached_rendering_data: CachedRenderingData,
+     animation: OnceBox<ImageAnimationSlot>,
+ }
+@@ -255,21 +265,29 @@
+ 
+     fn input_event_filter_before_children(
+         self: Pin<&Self>,
+-        _: &MouseEvent,
++        event: &MouseEvent,
+         _window_adapter: &Rc<dyn WindowAdapter>,
+         _self_rc: &ItemRc,
+         _: &mut super::MouseCursorInner,
+     ) -> InputEventFilterResult {
+-        InputEventFilterResult::ForwardAndIgnore
++        if is_right_press(event) && Self::FIELD_OFFSETS.right_clicked().apply_pin(self).has_handler() {
++            InputEventFilterResult::ForwardEvent
++        } else {
++            InputEventFilterResult::ForwardAndIgnore
++        }
+     }
+ 
+     fn input_event(
+         self: Pin<&Self>,
+-        _: &MouseEvent,
++        event: &MouseEvent,
+         _window_adapter: &Rc<dyn WindowAdapter>,
+         _self_rc: &ItemRc,
+         _: &mut super::MouseCursorInner,
+     ) -> InputEventResult {
++        if is_right_press(event) {
++            Self::FIELD_OFFSETS.right_clicked().apply_pin(self).call(&());
++            return InputEventResult::EventAccepted;
++        }
+         InputEventResult::EventIgnored
+     }
+ 
+@@ -422,3 +440,7 @@
+         _slot.0.borrow_mut().take();
+     }
+ }
++
++fn is_right_press(event: &MouseEvent) -> bool {
++    matches!(event, MouseEvent::Pressed { button: PointerEventButton::Right, .. })
++}
+diff -ruN a/i-slint-core/items/input_items.rs b/i-slint-core/items/input_items.rs
+--- i-slint-core/items/input_items.rs
++++ i-slint-core/items/input_items.rs
+@@ -121,6 +121,14 @@
+         if !self.enabled() {
+             return InputEventResult::EventIgnored;
+         }
++        // Without `pointer-event` the other buttons go on to the items under it: an image or
++        // text with its own menu.
++        if let MouseEvent::Pressed { button, .. } | MouseEvent::Released { button, .. } = event
++            && *button != PointerEventButton::Left
++            && !Self::FIELD_OFFSETS.pointer_event().apply_pin(self).has_handler()
++        {
++            return InputEventResult::EventIgnored;
++        }
+         match event {
+             MouseEvent::Pressed { position, button, touch_finger_id, .. } => {
+                 self.grabbed.set(true);
+diff -ruN a/i-slint-core/items/text.rs b/i-slint-core/items/text.rs
+--- i-slint-core/items/text.rs
++++ i-slint-core/items/text.rs
+@@ -246,10 +246,17 @@
+     pub default_color: Property<Brush>,
+     pub default_font_size: Property<LogicalLength>,
+     pub default_font_family: Property<SharedString>,
++    pub font_weight: Property<i32>,
++    pub letter_spacing: Property<LogicalLength>,
++    pub overflow: Property<TextOverflow>,
++    pub wrap: Property<TextWrap>,
+     pub horizontal_alignment: Property<TextHorizontalAlignment>,
+     pub vertical_alignment: Property<TextVerticalAlignment>,
+     pub max_lines: Property<i32>,
+     pub link_clicked: Callback<StringArg>,
++    pub clicked: Callback<VoidArg>,
++    pub right_clicked: Callback<VoidArg>,
++    pub has_hover: Property<bool>,
+     pub link_color: Property<Color>,
+     pub selectable: Property<bool>,
+     pub selection_background_color: Property<Color>,
+@@ -338,11 +345,18 @@
+ 
+     fn input_event_filter_before_children(
+         self: Pin<&Self>,
+-        _: &MouseEvent,
++        event: &MouseEvent,
+         _window_adapter: &Rc<dyn WindowAdapter>,
+         _self_rc: &ItemRc,
+-        _: &mut super::MouseCursorInner,
++        cursor: &mut super::MouseCursorInner,
+     ) -> InputEventFilterResult {
++        // The hover over selectable text goes on to the items under it, a row or a button,
++        // and the text still gets the `Exit`.
++        if self.selectable() && self.mouse_selection.get().0 == 0 && matches!(event, MouseEvent::Moved { .. }) {
++            Self::FIELD_OFFSETS.has_hover().apply_pin(self).set(true);
++            *cursor = selectable_text_cursor(self.is_clickable());
++            return InputEventFilterResult::ForwardAndObserve;
++        }
+         InputEventFilterResult::ForwardEvent
+     }
+ 
+@@ -354,73 +368,22 @@
+         self_rc: &ItemRc,
+         cursor: &mut super::MouseCursorInner,
+     ) -> InputEventResult {
+-        #[cfg(feature = "shared-parley")]
+-        let renderer = window_adapter.renderer();
+-        #[cfg(feature = "shared-parley")]
+-        let scale_factor = crate::lengths::ScaleFactor::new(
+-            WindowInner::from_pub(window_adapter.window()).scale_factor(),
+-        );
+-        #[cfg(feature = "shared-parley")]
+-        let find_link = |position: &LogicalPoint| {
+-            crate::textlayout::sharedparley::link_under_cursor(
+-                scale_factor,
+-                self,
+-                self_rc,
+-                LogicalSize::from_lengths(self.width(), self.height()),
+-                *position * scale_factor,
+-                window_adapter.window(),
+-                renderer.text_layout_cache(),
+-            )
+-        };
+-        #[cfg(feature = "shared-parley")]
+-        // The offsets come from the parley layout, so a renderer drawing another one (the
+-        // software renderer with a bitmap font) gets no mouse selection.
+-        if self.selectable() && renderer.text_has_parley_layout(self, self_rc) {
+-            let offset_at = |position: &LogicalPoint| {
+-                crate::textlayout::sharedparley::byte_offset_under_cursor(
+-                    scale_factor,
+-                    self,
+-                    self_rc,
+-                    LogicalSize::from_lengths(self.width(), self.height()),
+-                    *position * scale_factor,
+-                    window_adapter.window(),
+-                    renderer.text_layout_cache(),
+-                )
+-            };
+-            if let Some(result) = self.selection_mouse_event(
+-                event,
+-                &find_link,
+-                &offset_at,
+-                cursor,
+-                window_adapter,
+-                self_rc,
+-            ) {
+-                return result;
+-            }
+-        } else {
+-            // A selection under way ends when `selectable` goes.
+-            self.mouse_selection.take();
++        if CLICK_THROUGH.get() {
++            return InputEventResult::EventIgnored;
+         }
+-        match event {
+-            #[cfg(feature = "shared-parley")]
+-            MouseEvent::Released { position, button: PointerEventButton::Left, .. } => {
+-                if let Some(link) = find_link(position) {
+-                    *cursor = super::MouseCursorInner::BuiltIn(super::BuiltInMouseCursor::Pointer);
+-                    Self::FIELD_OFFSETS.link_clicked().apply_pin(self).call(&(link.into(),));
+-                }
+-                InputEventResult::EventAccepted
+-            }
+-            #[cfg(feature = "shared-parley")]
+-            MouseEvent::Moved { position, .. }
+-            | MouseEvent::Pressed { position, .. }
+-            | MouseEvent::Released { position, .. } => {
+-                if find_link(position).is_some() {
+-                    *cursor = super::MouseCursorInner::BuiltIn(super::BuiltInMouseCursor::Pointer);
+-                }
+-                InputEventResult::EventAccepted
++        if matches!(event, MouseEvent::Exit) {
++            Self::FIELD_OFFSETS.has_hover().apply_pin(self).set(false);
++        } else if event.position().is_some() {
++            Self::FIELD_OFFSETS.has_hover().apply_pin(self).set(true);
++        }
++        if let MouseEvent::Pressed { button: PointerEventButton::Right, .. } = event {
++            let right_clicked = Self::FIELD_OFFSETS.right_clicked().apply_pin(self);
++            if right_clicked.has_handler() {
++                right_clicked.call(&());
++                return InputEventResult::EventAccepted;
+             }
+-            _ => InputEventResult::EventIgnored,
+         }
++        self.mouse_event(event, window_adapter, self_rc, cursor)
+     }
+ 
+     fn capture_key_event(
+@@ -446,10 +409,8 @@
+                 self.copy_clipboard(window_adapter, Clipboard::DefaultClipboard);
+                 KeyEventResult::EventAccepted
+             }
+-            Some(StandardShortcut::SelectAll) => {
+-                self.select_all();
+-                KeyEventResult::EventAccepted
+-            }
++            // The window selects all the text in it, as a browser does.
++            Some(StandardShortcut::SelectAll) => KeyEventResult::EventIgnored,
+             _ => KeyEventResult::EventIgnored,
+         }
+     }
+@@ -473,6 +434,7 @@
+             FocusEvent::FocusOut(reason) => {
+                 if !matches!(reason, FocusReason::WindowActivation | FocusReason::PopupActivation) {
+                     self.clear_selection();
++                    clear_group();
+                 }
+                 FocusEventResult::FocusAccepted
+             }
+@@ -515,9 +477,9 @@
+         crate::items::WindowItem::resolved_font_request(
+             self_rc,
+             self.default_font_family(),
+-            Default::default(),
++            self.font_weight(),
+             self.default_font_size(),
+-            Default::default(),
++            self.letter_spacing(),
+             Default::default(),
+         )
+     }
+@@ -553,11 +515,11 @@
+     }
+ 
+     fn wrap(self: Pin<&Self>) -> TextWrap {
+-        TextWrap::WordWrap
++        self.wrap()
+     }
+ 
+     fn overflow(self: Pin<&Self>) -> TextOverflow {
+-        TextOverflow::Clip
++        self.overflow()
+     }
+ 
+     fn is_markdown(self: Pin<&Self>) -> bool {
+@@ -574,6 +536,94 @@
+ }
+ 
+ impl StyledTextItem {
++    #[cfg_attr(not(feature = "shared-parley"), allow(unused))]
++    fn mouse_event(
++        self: Pin<&Self>,
++        event: &MouseEvent,
++        window_adapter: &Rc<dyn WindowAdapter>,
++        self_rc: &ItemRc,
++        cursor: &mut super::MouseCursorInner,
++    ) -> InputEventResult {
++        #[cfg(feature = "shared-parley")]
++        let renderer = window_adapter.renderer();
++        #[cfg(feature = "shared-parley")]
++        let scale_factor = crate::lengths::ScaleFactor::new(
++            WindowInner::from_pub(window_adapter.window()).scale_factor(),
++        );
++        #[cfg(feature = "shared-parley")]
++        let find_link = |position: &LogicalPoint| {
++            crate::textlayout::sharedparley::link_under_cursor(
++                scale_factor,
++                self,
++                self_rc,
++                LogicalSize::from_lengths(self.width(), self.height()),
++                *position * scale_factor,
++                window_adapter.window(),
++                renderer.text_layout_cache(),
++            )
++        };
++        #[cfg(feature = "shared-parley")]
++        // The offsets come from the parley layout, so a renderer drawing another one (the
++        // software renderer with a bitmap font) gets no mouse selection.
++        if self.selectable() && renderer.text_has_parley_layout(self, self_rc) {
++            let offset_at = |position: &LogicalPoint| {
++                crate::textlayout::sharedparley::byte_offset_under_cursor(
++                    scale_factor,
++                    self,
++                    self_rc,
++                    LogicalSize::from_lengths(self.width(), self.height()),
++                    *position * scale_factor,
++                    window_adapter.window(),
++                    renderer.text_layout_cache(),
++                )
++            };
++            if let Some(result) = self.selection_mouse_event(
++                event,
++                &find_link,
++                &offset_at,
++                cursor,
++                window_adapter,
++                self_rc,
++            ) {
++                return result;
++            }
++        } else {
++            // A selection under way ends when `selectable` goes.
++            self.mouse_selection.take();
++        }
++        match event {
++            #[cfg(feature = "shared-parley")]
++            MouseEvent::Released { position, button: PointerEventButton::Left, .. } => {
++                if let Some(link) = find_link(position) {
++                    *cursor = super::MouseCursorInner::BuiltIn(super::BuiltInMouseCursor::Pointer);
++                    Self::FIELD_OFFSETS.link_clicked().apply_pin(self).call(&(link.into(),));
++                } else if self.is_clickable() || !self.selectable() {
++                    Self::FIELD_OFFSETS.clicked().apply_pin(self).call(&());
++                } else {
++                    click_through(window_adapter, to_window(self_rc, *position));
++                }
++                InputEventResult::EventAccepted
++            }
++            // Other buttons go to the items below, a `TouchArea` with a context menu among them.
++            #[cfg(feature = "shared-parley")]
++            MouseEvent::Pressed { button, .. } | MouseEvent::Released { button, .. }
++                if *button != PointerEventButton::Left =>
++            {
++                InputEventResult::EventIgnored
++            }
++            #[cfg(feature = "shared-parley")]
++            MouseEvent::Moved { position, .. }
++            | MouseEvent::Pressed { position, .. }
++            | MouseEvent::Released { position, .. } => {
++                if find_link(position).is_some() || self.is_clickable() {
++                    *cursor = super::MouseCursorInner::BuiltIn(super::BuiltInMouseCursor::Pointer);
++                }
++                InputEventResult::EventAccepted
++            }
++            _ => InputEventResult::EventIgnored,
++        }
++    }
++
+     pub fn font_metrics(
+         self: Pin<&Self>,
+         window_adapter: &Rc<dyn WindowAdapter>,
+@@ -583,6 +633,11 @@
+         window_adapter.renderer().font_metrics(font_request)
+     }
+ 
++    /// Whether `clicked` has a handler, which makes the whole text show the pointer like a link.
++    fn is_clickable(self: Pin<&Self>) -> bool {
++        Self::FIELD_OFFSETS.clicked().apply_pin(self).has_handler()
++    }
++
+     /// Whether text is selected, for the `has-selection` property.
+     pub fn has_selection(self: Pin<&Self>) -> bool {
+         self.selection_range().is_some()
+@@ -611,15 +666,18 @@
+         window_adapter: &Rc<dyn WindowAdapter>,
+         clipboard: Clipboard,
+     ) {
+-        let Some(range) = self.selection_range() else {
++        let Some(text) = group_text(self).or_else(|| self.selected_text()) else {
+             return;
+         };
+-        let styled = self.text();
+-        let text = crate::styled_text::get_raw_text(&styled);
+         WindowInner::from_pub(window_adapter.window())
+             .context()
+             .platform()
+-            .set_clipboard_text(&text[range], clipboard);
++            .set_clipboard_text(&text, clipboard);
++    }
++
++    fn selected_text(self: Pin<&Self>) -> Option<String> {
++        let range = self.selection_range()?;
++        Some(crate::styled_text::get_raw_text(&self.text())[range].into())
+     }
+ 
+     /// Selects the text between two byte offsets, clamped to the raw text.
+@@ -661,14 +719,19 @@
+         };
+         match event {
+             MouseEvent::Pressed {
+-                position, button: PointerEventButton::Left, click_count, ..
++                position, button: PointerEventButton::Left, ..
+             } => {
+                 let offset = offset_at(position)?;
++                clear_group();
++                let shift = window_adapter.window().0.context().modifiers().get().shift();
++                if shift && extend_focused(window_adapter, self_rc, to_window(self_rc, *position)) {
++                    return Some(InputEventResult::EventAccepted);
++                }
+                 let styled = self.text();
+                 let offset = crate::styled_text::clamp_byte_offset(&styled, offset as i32);
+-                let unit = SelectionUnit::for_click_count(*click_count);
++                let unit = SelectionUnit::for_click_count(repeated_clicks(self_rc, *position, window_adapter));
+                 self.mouse_selection.set(Some(unit).into());
+-                *cursor = selectable_text_cursor(find_link(position).is_some());
++                *cursor = selectable_text_cursor(find_link(position).is_some() || self.is_clickable());
+                 // As in a `TextInput`, the press takes the focus, which clears the selection
+                 // of the item that had it. A no-op when this item has it already.
+                 WindowInner::from_pub(window_adapter.window()).set_focus_item(
+@@ -676,7 +739,7 @@
+                     true,
+                     FocusReason::PointerClick,
+                 );
+-                let anchor = if window_adapter.window().0.context().modifiers().get().shift() {
++                let anchor = if shift {
+                     crate::styled_text::clamp_byte_offset(
+                         &styled,
+                         self.anchor_position_byte_offset(),
+@@ -686,14 +749,26 @@
+                 };
+                 let (anchor, focus) = selection_by_unit(&styled, anchor, offset, unit);
+                 set(anchor, focus);
++                DRAG.with(|d| *d.borrow_mut() = Some(self_rc.downgrade()));
+                 Some(InputEventResult::GrabMouse)
+             }
+             MouseEvent::Moved { position, .. } => {
+                 let Some(unit) = self.mouse_selection.get().get() else {
+-                    *cursor = selectable_text_cursor(find_link(position).is_some());
+-                    return Some(InputEventResult::EventAccepted);
++                    let pointer = find_link(position).is_some() || self.is_clickable();
++                    *cursor = selectable_text_cursor(pointer);
++                    // Plain text lets the hover through to a `TouchArea` under it, as a row has.
++                    return Some(if pointer {
++                        InputEventResult::EventAccepted
++                    } else {
++                        InputEventResult::EventIgnored
++                    });
+                 };
+                 *cursor = selectable_text_cursor(false);
++                let outside = position.y < 0 as Coord || position.y >= self.height().get();
++                if outside && self.select_to(self_rc, to_window(self_rc, *position), window_adapter) {
++                    return Some(InputEventResult::GrabMouse);
++                }
++                clear_group();
+                 if let Some(offset) = offset_at(position) {
+                     let styled = self.text();
+                     let offset = crate::styled_text::clamp_byte_offset(&styled, offset as i32);
+@@ -707,7 +782,8 @@
+                 Some(InputEventResult::GrabMouse)
+             }
+             MouseEvent::Released { position, button: PointerEventButton::Left, .. } => {
+-                *cursor = selectable_text_cursor(find_link(position).is_some());
++                DRAG.with(|d| d.borrow_mut().take());
++                *cursor = selectable_text_cursor(find_link(position).is_some() || self.is_clickable());
+                 // A press released with nothing selected is a click, left to the link handling
+                 // in `input_event`. (A Shift-click extends the selection without moving.)
+                 let clicked = self.mouse_selection.take().get() == Some(SelectionUnit::Character)
+@@ -719,7 +795,10 @@
+                 Some(InputEventResult::EventAccepted)
+             }
+             MouseEvent::Exit => {
+-                self.mouse_selection.take();
++                // A wheel over a `Flickable` takes the grab from a drag; it goes on, see `drag_without_grab`.
++                if dragged_text().as_ref() != Some(self_rc) {
++                    self.mouse_selection.take();
++                }
+                 Some(InputEventResult::EventIgnored)
+             }
+             _ => None,
+@@ -727,6 +806,285 @@
+     }
+ }
+ 
++crate::thread_local! {
++    /// The text a left drag selects in, until the button is released.
++    static DRAG: core::cell::RefCell<Option<crate::item_tree::ItemWeak>> = const { core::cell::RefCell::new(None) };
++}
++
++/// The text a left drag selects in.
++pub(crate) fn dragged_text() -> Option<ItemRc> {
++    DRAG.with(|d| d.borrow().as_ref().and_then(|w| w.upgrade()))
++}
++
++/// Gives a move or the release, in window coordinates, to the text a left drag selects in once
++/// a wheel took the grab from it: as in a browser, the selection follows the scrolled page.
++pub(crate) fn drag_without_grab(window_adapter: &Rc<dyn WindowAdapter>, text: &ItemRc, event: &MouseEvent) -> bool {
++    if !matches!(event, MouseEvent::Moved { .. } | MouseEvent::Released { button: PointerEventButton::Left, .. }) {
++        return false;
++    }
++    let mut event = event.clone();
++    event.translate(-window_rect(text).origin.to_vector());
++    let mut cursor = selectable_text_cursor(false);
++    text.borrow().as_ref().input_event(&event, window_adapter, text, &mut cursor);
++    true
++}
++
++crate::thread_local! {
++    /// Set while a click on selectable text is replayed to the items under it.
++    static CLICK_THROUGH: Cell<bool> = const { Cell::new(false) };
++}
++
++/// Replays a click on selectable text without a `clicked` handler to the items under it, a
++/// button or a row, once the event that made it is done.
++fn click_through(window_adapter: &Rc<dyn WindowAdapter>, position: LogicalPoint) {
++    let window = Rc::downgrade(window_adapter);
++    crate::timers::Timer::single_shot(core::time::Duration::ZERO, move || {
++        let Some(window) = window.upgrade() else { return };
++        let inner = WindowInner::from_pub(window.window());
++        let button = PointerEventButton::Left;
++        CLICK_THROUGH.set(true);
++        inner.process_mouse_input(MouseEvent::Pressed {
++            position,
++            button,
++            click_count: 0,
++            touch_finger_id: 0,
++            event_time: None,
++        });
++        inner.process_mouse_input(MouseEvent::Released {
++            position,
++            button,
++            click_count: 0,
++            touch_finger_id: 0,
++            event_time: None,
++        });
++        CLICK_THROUGH.set(false);
++    });
++}
++
++crate::thread_local! {
++    /// A selection over several texts, as in a browser.
++    static GROUP: core::cell::RefCell<Option<Group>> = const { core::cell::RefCell::new(None) };
++}
++
++/// The selectable texts around the one that has the focus, in tree order, and the run of them
++/// that is selected.
++struct Group {
++    owner: crate::item_tree::ItemWeak,
++    texts: alloc::vec::Vec<crate::item_tree::ItemWeak>,
++    selected: core::ops::Range<usize>,
++}
++
++/// The selectable texts shown in the `Flickable` around `item`, or in its window, in tree order.
++fn texts_around(item: &ItemRc) -> alloc::vec::Vec<ItemRc> {
++    let mut scope = item.clone();
++    while let Some(parent) = scope.parent_item(crate::item_tree::ParentItemTraversalMode::StopAtPopups) {
++        scope = parent;
++        if scope.downcast::<super::Flickable>().is_some() {
++            break;
++        }
++    }
++    selectable_texts(&scope)
++}
++
++/// The selectable texts shown in `scope`, in tree order.
++fn selectable_texts(scope: &ItemRc) -> alloc::vec::Vec<ItemRc> {
++    let mut texts = alloc::vec::Vec::new();
++    scope.visit_descendants(|it| {
++        if it.downcast::<StyledTextItem>().is_some_and(|t| t.as_pin_ref().selectable())
++            && it.is_visible_or_clipped_by_flickable()
++        {
++            texts.push(it.clone());
++        }
++        core::ops::ControlFlow::<()>::Continue(())
++    });
++    texts
++}
++
++fn with_text(item: &ItemRc, f: impl FnOnce(Pin<&StyledTextItem>)) {
++    if let Some(t) = item.downcast::<StyledTextItem>() {
++        f(t.as_pin_ref());
++    }
++}
++
++fn select_whole(item: &ItemRc) {
++    with_text(item, |t| t.select_all());
++}
++
++/// Clears the selection of the texts in the group but the one that has the focus.
++fn clear_group() {
++    let Some(group) = GROUP.with(|g| g.borrow_mut().take()) else { return };
++    let owner = group.owner.upgrade();
++    for item in group.texts[group.selected].iter().filter_map(|t| t.upgrade()) {
++        if Some(&item) != owner.as_ref() {
++            with_text(&item, |t| t.clear_selection());
++        }
++    }
++}
++
++/// Ctrl+A: selects all the selectable text in the window, as a browser does.
++pub(crate) fn select_all_text(window: &WindowInner, root: &ItemRc) -> bool {
++    let texts = selectable_texts(root);
++    let Some(first) = texts.first() else { return false };
++    let focused = window.focus_item.borrow().upgrade();
++    let owner = focused.filter(|f| texts.contains(f)).unwrap_or_else(|| first.clone());
++    window.set_focus_item(&owner, true, FocusReason::Programmatic);
++    clear_group();
++    texts.iter().for_each(select_whole);
++    let selected = 0..texts.len();
++    let texts = texts.iter().map(ItemRc::downgrade).collect();
++    GROUP.with(|g| *g.borrow_mut() = Some(Group { owner: owner.downgrade(), texts, selected }));
++    true
++}
++
++crate::thread_local! {
++    /// The last left press on selectable text: the item, where, when and the clicks before it.
++    static LAST_PRESS: core::cell::RefCell<Option<(crate::item_tree::ItemWeak, LogicalPoint, crate::animations::Instant, u8)>> =
++        const { core::cell::RefCell::new(None) };
++}
++
++/// The clicks right before this press at the same spot of the same text. The window resets its
++/// count once a click went through to the items under the text.
++#[cfg(feature = "shared-parley")]
++fn repeated_clicks(item: &ItemRc, position: LogicalPoint, window_adapter: &Rc<dyn WindowAdapter>) -> u8 {
++    let ctx = window_adapter.window().0.context();
++    let now = crate::animations::Instant::now(ctx);
++    let interval = ctx.platform().click_interval();
++    let item = item.downgrade();
++    LAST_PRESS.with(|last| {
++        let mut last = last.borrow_mut();
++        let count = match &*last {
++            Some((prev, at, when, count))
++                if *prev == item && now - *when < interval && (position - *at).square_length() < 100 as Coord =>
++            {
++                count.wrapping_add(1)
++            }
++            _ => 0,
++        };
++        *last = Some((item, position, now, count));
++        count
++    })
++}
++
++/// Whether the mouse event is a click on selectable text replayed to the items under it.
++pub(crate) fn is_click_through() -> bool {
++    CLICK_THROUGH.get()
++}
++
++/// Whether `item` is a selectable text and `point` in the window is outside it.
++pub(crate) fn is_outside_text(item: &ItemRc, point: LogicalPoint) -> bool {
++    item.downcast::<StyledTextItem>().is_some() && !window_rect(item).contains(point)
++}
++
++/// The geometry of `item` in the window.
++fn window_rect(item: &ItemRc) -> LogicalRect {
++    let geometry = item.geometry();
++    LogicalRect::new(item.map_to_window(geometry.origin), geometry.size)
++}
++
++/// A point in `item` mapped to the window.
++fn to_window(item: &ItemRc, point: LogicalPoint) -> LogicalPoint {
++    item.map_to_window(point + item.geometry().origin.to_vector())
++}
++
++/// The text of the group that `owner` has the focus in, the texts on their own lines.
++fn group_text(owner: Pin<&StyledTextItem>) -> Option<String> {
++    GROUP.with(|g| {
++        let g = g.borrow();
++        let g = g.as_ref()?;
++        let head = g.owner.upgrade()?;
++        if !core::ptr::eq(head.downcast::<StyledTextItem>()?.as_pin_ref().get_ref(), owner.get_ref()) {
++            return None;
++        }
++        let parts: alloc::vec::Vec<String> = g.texts[g.selected.clone()]
++            .iter()
++            .filter_map(|t| t.upgrade()?.downcast::<StyledTextItem>()?.as_pin_ref().selected_text())
++            .collect();
++        Some(parts.join("\n"))
++    })
++}
++
++/// Shift-click on another text: stretches the selection of the text that has the focus.
++#[cfg(feature = "shared-parley")]
++fn extend_focused(window_adapter: &Rc<dyn WindowAdapter>, item: &ItemRc, point: LogicalPoint) -> bool {
++    let Some(focused) = WindowInner::from_pub(window_adapter.window()).focus_item.borrow().upgrade() else {
++        return false;
++    };
++    if focused == *item {
++        return false;
++    }
++    let Some(text) = focused.downcast::<StyledTextItem>() else { return false };
++    text.as_pin_ref().select_to(&focused, point, window_adapter)
++}
++
++/// The byte offset under `point` in the window, in the text of `item`.
++#[cfg(feature = "shared-parley")]
++fn offset_in(item: &ItemRc, text: Pin<&StyledTextItem>, point: LogicalPoint, window_adapter: &Rc<dyn WindowAdapter>) -> Option<usize> {
++    let scale_factor =
++        crate::lengths::ScaleFactor::new(WindowInner::from_pub(window_adapter.window()).scale_factor());
++    let local = point - window_rect(item).origin.to_vector();
++    crate::textlayout::sharedparley::byte_offset_under_cursor(
++        scale_factor,
++        text,
++        item,
++        LogicalSize::from_lengths(text.width(), text.height()),
++        local * scale_factor,
++        window_adapter.window(),
++        window_adapter.renderer().text_layout_cache(),
++    )
++}
++
++#[cfg(feature = "shared-parley")]
++impl StyledTextItem {
++    /// Stretches the selection from this text over the texts around it to `point` in the window,
++    /// as a drag in a browser does. `false` when the point is over no other text.
++    fn select_to(self: Pin<&Self>, self_rc: &ItemRc, point: LogicalPoint, window_adapter: &Rc<dyn WindowAdapter>) -> bool {
++        let (texts, before) = match GROUP.with(|g| g.borrow_mut().take()) {
++            Some(g) if g.owner == self_rc.downgrade() => {
++                (g.texts.iter().filter_map(|t| t.upgrade()).collect(), g.selected)
++            }
++            _ => (texts_around(self_rc), 0..0),
++        };
++        let rect = window_rect;
++        let Some(own) = texts.iter().position(|t| t == self_rc) else { return false };
++        let down = point.y >= rect(self_rc).max_y();
++        let target = texts.iter().position(|t| rect(t).contains(point)).or_else(|| {
++            if down {
++                texts.iter().rposition(|t| rect(t).min_y() <= point.y)
++            } else {
++                texts.iter().position(|t| rect(t).max_y() >= point.y)
++            }
++        });
++        let Some(target) = target.filter(|t| *t != own) else {
++            let texts = texts.iter().map(ItemRc::downgrade).collect();
++            GROUP.with(|g| *g.borrow_mut() = Some(Group { owner: self_rc.downgrade(), texts, selected: before }));
++            clear_group();
++            return false;
++        };
++        let selected = own.min(target)..own.max(target) + 1;
++        for i in before.clone().filter(|i| !selected.contains(i) && *i != own) {
++            with_text(&texts[i], |t| t.clear_selection());
++        }
++        for i in selected.clone() {
++            let item = &texts[i];
++            with_text(item, |t| {
++                let len = crate::styled_text::raw_text_len(&t.text()) as i32;
++                let toward = if target > own { len } else { 0 };
++                if i == own {
++                    t.cursor_position_byte_offset.set(toward);
++                } else if i == target && rect(item).contains(point) {
++                    let at = offset_in(item, t, point, window_adapter).map_or(toward, |o| o as i32);
++                    t.set_selection_offsets(len - toward, at);
++                } else {
++                    t.set_selection_offsets(len - toward, toward);
++                }
++            });
++        }
++        let texts = texts.iter().map(ItemRc::downgrade).collect();
++        GROUP.with(|g| *g.borrow_mut() = Some(Group { owner: self_rc.downgrade(), texts, selected }));
++        true
++    }
++}
++
+ /// The pointer over a link, an I-beam over the rest of selectable text.
+ #[cfg(feature = "shared-parley")]
+ fn selectable_text_cursor(over_link: bool) -> super::MouseCursorInner {
+diff -ruN a/i-slint-core/window.rs b/i-slint-core/window.rs
+--- i-slint-core/window.rs
++++ i-slint-core/window.rs
+@@ -646,6 +646,11 @@
+     static DEFAULT_WINDOW_TITLE: core::cell::RefCell<Option<SharedString>> = Default::default();
+ }
+ 
++crate::thread_local! {
++    /// The focused selectable text that the last left press was outside of.
++    static PRESS_OUTSIDE_TEXT: core::cell::Cell<Option<ItemWeak>> = const { core::cell::Cell::new(None) };
++}
++
+ /// Override what [`default_window_title`] returns, for this thread.
+ ///
+ /// A tool that hosts someone else's component, like the Slint viewer, says here what its windows
+@@ -919,7 +924,49 @@
+     /// `Drop` (if a `DropArea` had previously accepted the matching `DragMove`) or an
+     /// `Exit` (if not). The reported `accepted` reflects the rewritten event, so a
+     /// `Released` that completes a drop on a non-accepting target reports `accepted = false`.
+-    pub(crate) fn process_mouse_input(&self, mut event: MouseEvent) -> Option<MouseDispatchResult> {
++    /// A click outside the focused selectable text takes the focus and the selection from it, as
++    /// in a browser; on the release, so that a menu item can still copy the selection.
++    pub(crate) fn process_mouse_input(&self, event: MouseEvent) -> Option<MouseDispatchResult> {
++        if self.drag_selection(&event) {
++            return Some(MouseDispatchResult { drag_action: None, accepted: true });
++        }
++        let wheel = match event {
++            MouseEvent::Wheel { position, .. } => Some(position),
++            _ => None,
++        };
++        let replayed = crate::items::is_click_through();
++        let shift = self.context().modifiers().get().shift();
++        if let MouseEvent::Pressed { position, button: PointerEventButton::Left, .. } = &event
++            && !replayed
++        {
++            let focused = self.focus_item.borrow().upgrade();
++            let outside = focused.filter(|f| !shift && crate::items::is_outside_text(f, *position));
++            PRESS_OUTSIDE_TEXT.set(outside.map(|f| f.downgrade()));
++        }
++        let released = matches!(event, MouseEvent::Released { button: PointerEventButton::Left, .. });
++        let result = self.dispatch_mouse_input(event);
++        if released && !replayed
++            && let Some(text) = PRESS_OUTSIDE_TEXT.take()
++            && *self.focus_item.borrow() == text
++        {
++            self.take_focus_item(&FocusEvent::FocusOut(FocusReason::PointerClick));
++        }
++        if let Some(position) = wheel {
++            self.drag_selection(&MouseEvent::Moved { position, touch_finger_id: 0, event_time: None, history: Default::default() });
++        }
++        result
++    }
++
++    /// Sends `event` to the text a left drag selects in, if a wheel took the grab from it.
++    fn drag_selection(&self, event: &MouseEvent) -> bool {
++        let Some(text) = crate::items::dragged_text() else { return false };
++        let state = self.mouse_input_state.take();
++        let grabbed = state.has_grab(&text);
++        self.mouse_input_state.set(state);
++        !grabbed && crate::items::drag_without_grab(&self.window_adapter(), &text, event)
++    }
++
++    fn dispatch_mouse_input(&self, mut event: MouseEvent) -> Option<MouseDispatchResult> {
+         crate::animations::update_animations(crate::animations::Instant::now(self.context()));
+ 
+         let item_tree = self.try_component()?;
+@@ -941,7 +988,9 @@
+         }
+ 
+         // handle multiple press release
+-        event = self.click_state.check_repeat(event, self.context());
++        if !crate::items::is_click_through() {
++            event = self.click_state.check_repeat(event, self.context());
++        }
+ 
+         let window_adapter = self.window_adapter();
+         let mut mouse_input_state = self.mouse_input_state.take();
+@@ -1471,6 +1520,14 @@
+             item = focus_item.parent_item(ParentItemTraversalMode::StopAtPopups);
+         }
+ 
++        if internal_key_event.event_type == KeyEventType::KeyPressed
++            && matches!(internal_key_event.shortcut(), Some(crate::input::StandardShortcut::SelectAll))
++            && let Some(root) = self.try_component()
++            && crate::items::select_all_text(self, &ItemRc::new_root(root))
++        {
++            return crate::input::KeyEventResult::EventAccepted;
++        }
++
+         // Make Tab/Backtab handle keyboard focus
+         let extra_mod = internal_key_event.key_event.modifiers.control
+             || internal_key_event.key_event.modifiers.meta
+diff -ruN a/i-slint-renderer-skia/software_surface.rs b/i-slint-renderer-skia/software_surface.rs
+--- i-slint-renderer-skia/software_surface.rs
++++ i-slint-renderer-skia/software_surface.rs
+@@ -98,7 +98,15 @@
+                     }
+                 })
+                 .collect::<Vec<_>>();
+-            target_buffer.present_with_damage(&damage_rects)
++            // A Wayland commit that attaches a buffer without any damage is not picked up by
++            // KWin: it keeps holding the previous buffer and never releases it, so the next
++            // `buffer_mut()` blocks forever and the window stops answering pings. Present the
++            // whole buffer instead.
++            if damage_rects.is_empty() {
++                target_buffer.present()
++            } else {
++                target_buffer.present_with_damage(&damage_rects)
++            }
+         } else {
+             target_buffer.present()
+         }

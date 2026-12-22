@@ -1,0 +1,318 @@
+//! Чистая логика очереди воспроизведения: шаффл, повторы, история и фильтр треков 18+.
+
+use std::collections::VecDeque;
+
+use crate::api::Track;
+
+use super::{After, Repeat, Source};
+
+/// Перемешивание без лишних зависимостей (xorshift от времени).
+pub fn shuffle<T>(v: &mut [T]) {
+    let mut x = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(1)
+        | 1;
+    for i in (1..v.len()).rev() {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        v.swap(i, (x % (i as u64 + 1)) as usize);
+    }
+}
+
+pub(super) struct ListPlay {
+    pub deferred: VecDeque<Track>,
+    pub all: Vec<Track>,
+    pub after: After,
+}
+
+#[derive(Default)]
+pub(super) struct QueueState {
+    pub source: Source,
+    pub list: Option<ListPlay>,
+    pub queue: VecDeque<Track>,
+    pub history: Vec<Track>,
+    /// Сколько последних записей истории относится к текущему проходу списка.
+    pub list_history: usize,
+    pub current: Option<Track>,
+    pub repeat: Repeat,
+    other_repeat: Repeat,
+    pub shuffle: bool,
+}
+
+impl QueueState {
+    pub fn reset(&mut self) {
+        self.queue.clear();
+        self.history.clear();
+        self.list_history = 0;
+        self.current = None;
+        self.list = None;
+        self.source = Source::Wave;
+        self.repeat = Repeat::Off;
+        self.other_repeat = Repeat::Off;
+    }
+
+    pub fn clear_queue(&mut self) {
+        self.queue.clear();
+    }
+
+    pub fn set_source(&mut self, src: Source) {
+        if src.station().is_some() && self.repeat == Repeat::All {
+            self.repeat = Repeat::Off;
+        }
+        // Режим повтора волны хранится отдельно от выбранного для альбомов.
+        if self.source.station().is_some() != src.station().is_some() {
+            std::mem::swap(&mut self.repeat, &mut self.other_repeat);
+        }
+        self.source = src;
+    }
+
+    pub fn set_repeat(&mut self, repeat: Repeat) {
+        self.repeat = if self.source.station().is_some() && repeat == Repeat::All { Repeat::Off } else { repeat };
+    }
+
+    pub fn is_wave(&self) -> bool {
+        self.list.is_none() && self.source.station().is_some()
+    }
+
+    pub fn trim_history(&mut self) {
+        // Пока играет список, Ynison нужны все позиции текущего прохода.
+        let limit = if self.list.is_some() { self.list_history.max(50) } else { 50 };
+        if self.history.len() > limit {
+            let n = self.history.len() - limit;
+            self.history.drain(..n);
+        }
+    }
+
+    pub fn push_current_to_history(&mut self) {
+        if let Some(cur) = self.current.take() {
+            self.history.push(cur);
+            self.list_history += 1;
+            self.trim_history();
+        }
+    }
+
+    pub fn blocked_list(&self) -> bool {
+        !crate::api::allow_explicit()
+            && self.list.as_ref().is_some_and(|list| !list.all.is_empty() && list.all.iter().all(|t| t.explicit))
+    }
+
+    pub fn defer_explicit(&mut self) {
+        if let Some(list) = &mut self.list {
+            self.queue.retain(|track| {
+                if track.explicit {
+                    list.deferred.push_back(track.clone());
+                }
+                !track.explicit
+            });
+        }
+    }
+
+    pub fn prepare_play_list(&mut self, mut tracks: Vec<Track>, start: usize, after: After) {
+        self.list_history = 0;
+        self.trim_history();
+        for (i, t) in tracks.iter_mut().enumerate() {
+            t.queue_index = i;
+        }
+        let start = start.min(tracks.len() - 1);
+        let mut order: Vec<Track> = tracks.clone();
+        order.rotate_left(start);
+        let first = order.remove(0);
+        if self.shuffle {
+            shuffle(&mut order);
+        }
+        self.queue.push_back(first);
+        self.queue.extend(order);
+        self.list = Some(ListPlay { deferred: VecDeque::new(), all: tracks, after });
+    }
+
+    /// В Ynison порядок уже выбран. Повторно перемешивать список при восстановлении нельзя.
+    pub fn restore_list(&mut self, mut tracks: Vec<Track>, index: usize, order: Option<Vec<usize>>) {
+        for (i, t) in tracks.iter_mut().enumerate() {
+            t.queue_index = i;
+        }
+        let order = order.unwrap_or_else(|| (0..tracks.len()).collect());
+        let Some(pos) = order.iter().position(|&i| i == index) else { return };
+        self.history.extend(order[..pos].iter().map(|&i| tracks[i].clone()));
+        self.list_history = self.history.len();
+        self.queue.extend(order[pos..].iter().map(|&i| tracks[i].clone()));
+        self.list = Some(ListPlay { deferred: VecDeque::new(), all: tracks, after: After::Loop });
+    }
+
+    pub fn enqueue(&mut self, mut tracks: Vec<Track>, next: bool) {
+        for t in &mut tracks {
+            t.queue_index = usize::MAX;
+            t.keep_in_wave = true;
+        }
+        if next {
+            for t in tracks.into_iter().rev() {
+                self.queue.push_front(t);
+            }
+        } else {
+            self.queue.extend(tracks);
+        }
+    }
+
+    pub fn set_shuffle(&mut self, on: bool) -> bool {
+        if self.shuffle == on {
+            return false;
+        }
+        self.shuffle = on;
+        let Some(list) = &mut self.list else { return false };
+        // Ручные вставки остаются на своих местах, в том числе при совпадении ID.
+        let reorder = |tracks: &mut [Track], anchor: Option<&Track>| {
+            let mut remaining: Vec<_> = tracks.iter().filter(|t| t.queue_index != usize::MAX).cloned().collect();
+            if on {
+                shuffle(&mut remaining);
+            } else {
+                let first = anchor.map_or(0, |t| t.queue_index.wrapping_add(1));
+                remaining.sort_by_key(|t| (t.queue_index < first, t.queue_index));
+            }
+            for (slot, track) in tracks.iter_mut().filter(|t| t.queue_index != usize::MAX).zip(remaining) {
+                *slot = track;
+            }
+        };
+        let anchor = self.current.iter().chain(self.history.iter().rev().take(self.list_history)).find(|t| t.queue_index != usize::MAX);
+        reorder(self.queue.make_contiguous(), anchor);
+        if let Some((first, tail)) = list.deferred.make_contiguous().split_first_mut() {
+            reorder(tail, Some(first));
+        }
+        true
+    }
+
+    pub fn jump(&mut self, i: usize) -> bool {
+        if i >= self.queue.len() {
+            return false;
+        }
+        let skipped: Vec<Track> = self.queue.drain(..i).collect();
+        if let Some(cur) = self.current.take() {
+            self.history.push(cur);
+            self.list_history += 1;
+        }
+        self.list_history += skipped.len();
+        self.history.extend(skipped);
+        self.trim_history();
+        true
+    }
+
+    /// Фильтруем только рекомендации ротора. Явный выбор пользователя и очередь Ynison
+    /// могут содержать несколько копий одной песни.
+    pub fn merge_batch_tracks(&mut self, tracks: Vec<Track>, recent: &[String], replace: bool, stale: u8) -> bool {
+        use std::collections::HashSet;
+        let personal = self.source.station() == Some(crate::api::WAVE);
+        let allow = crate::api::allow_explicit();
+        if !allow {
+            self.queue.retain(|t| !t.explicit);
+        }
+        let mut seen: HashSet<_> = self.queue.iter().map(|t| t.id.clone()).collect();
+        let mut played = HashSet::new();
+        if personal || !replace {
+            seen.extend(self.current.iter().map(|t| t.id.clone()));
+            played.extend(self.history.iter().map(|t| t.id.as_str()));
+            played.extend(recent.iter().map(|id| id.split(':').next().unwrap_or(id)));
+        }
+        let (fresh, old): (Vec<_>, Vec<_>) = tracks.into_iter()
+            .filter(|t| (allow || !t.explicit) && seen.insert(t.id.clone()))
+            .partition(|t| !played.contains(t.id.as_str()));
+        if !personal && fresh.is_empty() && self.queue.is_empty() && stale >= 2 {
+            self.queue.extend(old);
+        } else {
+            self.queue.extend(fresh);
+        }
+        !self.queue.is_empty()
+    }
+
+    /// Убирает несыгранные треки волны при пропуске, сохраняя возвращённые по «назад» и ручные.
+    pub fn retain_wave_refresh(&mut self) {
+        self.queue.retain(|t| t.keep_in_wave || t.batch_id.is_empty());
+    }
+
+    /// Фильтрация очереди при смене переключателя «Треки 18+».
+    pub fn apply_explicit_filter(&mut self, allow: bool, wave: bool, skip_current: bool) {
+        if wave {
+            self.retain_wave_refresh();
+        }
+        if !allow {
+            if self.blocked_list() {
+                if skip_current {
+                    self.queue.push_front(self.current.as_ref().unwrap().clone());
+                }
+                self.defer_explicit();
+            } else {
+                self.queue.retain(|t| !t.explicit);
+            }
+        }
+    }
+
+    /// Берёт следующий трек из очереди. Возвращает `Some(Source)`, если список перешёл в волну.
+    pub fn pop_next(&mut self) -> (Option<Track>, Option<Source>) {
+        let blocked_list = self.blocked_list();
+        if blocked_list {
+            self.defer_explicit();
+        } else if crate::api::allow_explicit() {
+            if let Some(list) = &mut self.list {
+                self.queue.append(&mut list.deferred);
+            }
+        } else {
+            self.queue.retain(|t| !t.explicit);
+        }
+        let mut wave_after = None;
+        if self.queue.is_empty() && self.list.is_some() && !blocked_list {
+            self.list_history = 0;
+            self.trim_history();
+            match (&self.list, self.repeat) {
+                (Some(l), Repeat::All) => {
+                    let all = l.all.clone();
+                    self.queue.extend(all);
+                }
+                _ => {
+                    if let Some(l) = self.list.take() {
+                        match l.after {
+                            After::Loop => {
+                                let mut all = l.all.clone();
+                                if self.shuffle {
+                                    shuffle(&mut all);
+                                }
+                                self.queue.extend(all);
+                                self.list = Some(l);
+                            }
+                            After::Wave(src) => wave_after = Some(src),
+                        }
+                    }
+                }
+            }
+        }
+        if !crate::api::allow_explicit() {
+            self.queue.retain(|t| !t.explicit);
+        }
+        (self.queue.pop_front(), wave_after)
+    }
+
+    /// Берёт предыдущий трек из истории, возвращая текущий в начало очереди.
+    pub fn pop_prev(&mut self) -> Option<Track> {
+        if !crate::api::allow_explicit() {
+            self.history.retain(|t| !t.explicit);
+        }
+        let p = self.history.pop()?;
+        self.list_history = self.list_history.saturating_sub(1);
+        if let Some(mut c) = self.current.take() {
+            c.keep_in_wave = true;
+            self.queue.push_front(c);
+        }
+        Some(p)
+    }
+
+    pub fn upcoming(&self, limit: usize) -> Vec<Track> {
+        self.queue.iter().take(limit).cloned().collect()
+    }
+
+    pub fn find_in_wave(&self, track_id: &str) -> Option<Track> {
+        self.current
+            .iter()
+            .chain(self.queue.iter())
+            .chain(self.history.iter())
+            .find(|w| w.id == track_id && !w.batch_id.is_empty())
+            .cloned()
+    }
+}

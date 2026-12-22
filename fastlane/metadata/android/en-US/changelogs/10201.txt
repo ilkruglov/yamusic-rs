@@ -1,0 +1,2 @@
+• No volume dips on peaks: audio is output at the mixer sample rate.
+• My Vibe no longer hangs when the network drops.

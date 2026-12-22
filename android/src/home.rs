@@ -1,14 +1,14 @@
 //! Колесо волн под плашкой трека. Данные качаются в фоне, состояние живёт в UI-потоке.
 
-use crate::api::{self, Api, WheelItem};
 use crate::blob::{self, Blobs};
-use crate::config::log;
-use crate::images::Images;
+use crate::covers::Images;
 use crate::{App, WheelCard};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
+use yamusic_core::api::{self, Api, WheelItem};
+use yamusic_core::config::log;
 
 struct Home {
     ui: slint::Weak<App>,

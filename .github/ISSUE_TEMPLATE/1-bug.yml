@@ -1,0 +1,96 @@
+name: Ошибка
+description: Что-то не работает, падает или ведёт себя странно
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Сначала проверьте [последнюю версию](https://github.com/SpolzerMod/yamusic-rs/releases/latest) и [старые issue](https://github.com/SpolzerMod/yamusic-rs/issues?q=is%3Aissue). Расхождение с оригиналом — в форму «Не как в оригинале», безопасность токена и обновлений — в [Report a vulnerability](https://github.com/SpolzerMod/yamusic-rs/security/advisories/new). Issues in English are welcome too.
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Система
+      options:
+        - Windows 11
+        - Windows 10
+        - Linux
+        - Android
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Версия RS
+      description: «Настройки → О приложении», на Android — внизу профиля.
+      placeholder: "1.2.0"
+    validations:
+      required: true
+
+  - type: input
+    id: os
+    attributes:
+      label: Подробнее о системе
+      description: Версия системы. На Linux ещё дистрибутив, окружение и Wayland или X11, на Android — модель телефона.
+      placeholder: "Windows 11 24H2 · Ubuntu 24.04, GNOME, Wayland · Android 14, Pixel 7"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: skin
+    attributes:
+      label: Оформление
+      description: «Настройки → Интерфейс». На Android — всегда современное.
+      options:
+        - Современное
+        - Классическое
+        - Неважно, в обоих
+    validations:
+      required: true
+
+  - type: textarea
+    id: what
+    attributes:
+      label: Что случилось
+      description: Что вы видите. Скриншот или запись экрана можно перетащить прямо сюда.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Как повторить
+      description: По шагам с запуска приложения. Если повторяется не всегда, напишите, как часто.
+      placeholder: |
+        1. Открыть «Моя волна».
+        2. Нажать «Пауза», свернуть окно.
+        3. Подождать минуту и развернуть.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Что должно было произойти
+      description: Как ведёт себя официальное приложение, если вы проверяли.
+
+  - type: textarea
+    id: log
+    attributes:
+      label: Лог
+      description: |
+        Последние строки `%APPDATA%\yamusic-rs\log.txt`, на Linux — `~/.config/yamusic-rs/log.txt`. Токена там нет, но в адресах запросов может встретиться числовой id аккаунта, его можно заменить на `***`.
+      render: text
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Проверки
+      options:
+        - label: Ошибка повторяется на последней версии.
+          required: true
+        - label: Похожих issue среди открытых и закрытых нет.
+          required: true
+        - label: В логе и на скриншотах нет того, что я не хочу показывать (id аккаунта, закрепы, рекомендации).
+          required: true

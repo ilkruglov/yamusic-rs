@@ -1,7 +1,16 @@
 //! Карточка трека справа, как у оригинала по клику на название трека в альбоме (#189):
 //! шапка сразу, текст и похожие треки — когда придут.
 
-use super::*;
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use slint::{ComponentHandle, Image, ModelRc, SharedString, VecModel};
+use yamusic_core::api::{target, Track};
+use yamusic_core::data::net_store::{Data, ListData};
+use yamusic_core::fmt::tracks_word;
+use yamusic_core::player::ListKind;
+
+use super::{with_ctx, App, Ctx, Page};
 
 thread_local! {
     /// Трек в карточке и похожие на него: по ним работают кнопки и строки.
@@ -34,12 +43,13 @@ impl Ctx {
         let sub = album.as_ref().map(|(_, n)| tracks_word(*n as u64)).unwrap_or_default();
         app.set_track_card_album(if t.album_id.is_some() { t.album_title.clone() } else { String::new() }.into());
         app.set_track_card_album_sub(sub.into());
+        // Трек запоминается до запроса обложки: при попадании в кэш колбэк вызывается сразу.
         TC.with(|c| *c.borrow_mut() = (Some(t.clone()), Vec::new()));
         if let Some(uri) = album.and_then(|(a, _)| a.cover).or_else(|| t.cover.clone()) {
             let size = self.size_for(56.0);
             let weak = self.ui.clone();
             let id = t.id.clone();
-            self.images.get(&crate::api::pic(&uri, size), size, move |img| {
+            self.images.get(&yamusic_core::api::pic(&uri, size), size, move |img| {
                 if TC.with(|c| c.borrow().0.as_ref().is_some_and(|t| t.id == id)) {
                     if let Some(ui) = weak.upgrade() {
                         ui.global::<App>().set_track_card_album_cover(img.clone());
@@ -57,7 +67,7 @@ impl Ctx {
             });
             let _ = slint::invoke_from_event_loop(move || {
                 with_ctx(|c| {
-                    if !c.same_session(&net) || !TC.with(|tc| tc.borrow().0.as_ref().is_some_and(|x| x.id == t.id)) {
+                    if !TC.with(|tc| tc.borrow().0.as_ref().is_some_and(|x| x.id == t.id)) {
                         return;
                     }
                     let similar: Vec<Track> = similar.into_iter().take(5).collect();
@@ -112,7 +122,7 @@ impl Ctx {
             "album" => {
                 if let Some(id) = &t.album_id {
                     self.ui().global::<App>().set_track_card_open(false);
-                    self.navigate(Page::List, Some(format!("album:{id}")), true);
+                    self.navigate(Page::List, Some(target::album(id)), true);
                 }
             }
             _ => {}

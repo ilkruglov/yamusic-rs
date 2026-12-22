@@ -1,0 +1,266 @@
+// Перечисления и структуры строк, карточек и меню интерфейса.
+
+export enum Page { wave, search, trends, concerts, nonmusic, collection, list, artist, artists, settings, grid, chart, history, landing }
+export enum PlaylistCardAction { play, pin, like, trailer, menu }
+
+export struct PlaylistCardState {
+    pinned: bool,
+    liked: bool,
+    can-like: bool,
+    trailer: bool,
+}
+
+// Строка окна «Горячие клавиши»: подпись и клавиши по ячейкам («—» — пусто).
+export struct ShortcutItem {
+    title: string,
+    keys: [string],
+}
+
+export struct TrackItem {
+    id: string,
+    title: string,
+    version: string,
+    artists: string,
+    album: string,
+    duration: string,
+    cover: image,
+    explicit: bool,
+    best: bool,
+    available: bool,
+    artist-names: [string],
+    // Альбом из нескольких дисков: сколько заголовков «Диск N» выше строки (на столько строк
+    // она ниже) и номер трека внутри диска; 0 — номер по порядку списка.
+    shift: int,
+    num: int,
+    // Дата выпуска на странице подкаста — вместо исполнителей; «Сегодня» и «Вчера» подсвечены.
+    date: string,
+    soon: bool,
+    // Статус скачивания трека на странице списка: 0 — нет, 1 — скачан, 2 — качается.
+    dl-state: int,
+}
+
+// Заголовок «Диск N» («Сезон N» у подкаста) в списке альбома: место среди строк и текст.
+export struct DiskRow {
+    slot: int,
+    text: string,
+}
+
+// Строка сведений на вкладке «О подкасте» / «О книге»: подпись и значения; значение с id —
+// ссылка на страницу лейбла.
+export struct AboutLine {
+    title: string,
+    items: [string],
+    ids: [string],
+}
+
+export struct PinItem {
+    title: string,
+    subtitle: string,
+    cover: image,
+    round: bool,
+}
+
+export struct CardItem {
+    title: string,
+    // Действия при наведении: playlist:UID:KIND или album:ID:тип, у исполнителя artist:ID.
+    playlist-target: string,
+    subtitle: string,
+    cover: image,
+    round: bool,
+    year: string,
+    likes: string,
+    explicit: bool,
+    // Подборки: три обложки веером.
+    cover2: image,
+    cover3: image,
+    // Вторая и третья строки подписи в классическом интерфейсе.
+    line2: string,
+    line3: string,
+}
+
+// Плейлист в окне «Добавить в плейлист» классического интерфейса.
+export struct PickItem {
+    id: string,
+    title: string,
+    line2: string,
+    cover: image,
+    liked: bool,
+}
+
+// Строка чарта: трек, место, движение (как у TopArtistItem.trend).
+export struct ChartRow {
+    item: TrackItem,
+    pos: string,
+    trend: int,
+}
+
+// Строка истории поиска: трек (`is-track`) или сущность (артист, альбом, плейлист).
+export struct SearchHistoryRow {
+    is-track: bool,
+    track: TrackItem,
+    round: bool,
+    subtitle: string,
+    playlist-target: string,
+    has-menu: bool,
+}
+
+// Строка истории. kind: 0 — день, 1 — откуда слушали, 2 — трек, 3 — трек альбома с номером.
+export struct HistRow {
+    kind: int,
+    y: length,
+    title: string,
+    subtitle: string,
+    // «Альбом» или «Плейлист» над заголовком группы.
+    label: string,
+    cover: image,
+    round: bool,
+    bg: color,
+    arrow: bool,
+    pos: string,
+    item: TrackItem,
+}
+
+export struct HistTab {
+    title: string,
+    y: length,
+}
+
+// Вкладка лендинга: «Для вас», «Тренды», «Книги»… — с обложками и подписью.
+export struct LTab {
+    title: string,
+    subtitle: string,
+    cover: image,
+    cover2: image,
+}
+
+// Карточка блока лендинга; блоку нужны только свои поля.
+export struct LCard {
+    title: string,
+    // Действия при наведении: playlist:UID:KIND или album:ID:тип, у исполнителя artist:ID.
+    playlist-target: string,
+    subtitle: string,
+    sub2: string,
+    extra: string,
+    cover: image,
+    cover2: image,
+    cover3: image,
+    round: bool,
+    explicit: bool,
+    likes: string,
+    bg: color,
+    bg2: color,
+    fg: color,
+    month: string,
+    day: string,
+    weekday: string,
+    pos: string,
+    trend: int,
+}
+
+// Блок лендинга по типу из скелета (NEW_RELEASES, WAVES, CONCERTS_PERSONAL…).
+export struct LBlock {
+    kind: string,
+    // id блока в скелете: по нему помнится карусель.
+    id: string,
+    title: string,
+    desc: string,
+    more: bool,
+    cover: image,
+    tabs: [LTab],
+    tab: int,
+    cards: [LCard],
+    tracks: [TrackItem],
+    chart: [ChartRow],
+    ready: bool,
+    // У заголовка есть крестик «Скрыть блок».
+    can-hide: bool,
+    // Баннер SPECIAL: кнопка и её цвета, текст, «Реклама».
+    button: string,
+    button-bg: color,
+    button-fg: color,
+    ink: color,
+    ad: bool,
+    // OVERVIEW: сколько строк описания видно до «Далее».
+    lines: int,
+}
+
+export struct LyricLine {
+    text: string,
+    time: float,
+}
+
+// Пункт хранит выбор значка. Сама картинка может загрузиться позже.
+export enum MenuIcon {
+    none, bucket-small, edit, add-playlist, album, artist, bucket, complain, dislike, disliked, download, info, like, liked, lyrics, pin, pin-filled, play-last, play-next, private, queue, repeat, repeat-one, settings, share, sync-lyrics, trailer, unpin, vibe, pencil, upload
+}
+
+export struct MenuEntry {
+    id: string,
+    text: string,
+    icon: MenuIcon,
+    submenu: bool,
+    checked: bool,
+    toggle: bool,
+    // Черта над пунктом, как `divider` в VibeContextMenu оригинала.
+    divider: bool,
+    lit: bool,
+    y: length,
+}
+
+export struct WaveOption {
+    name: string,
+    image: image,
+    selected: bool,
+}
+
+// Группа настроек «Моей волны»: «По характеру», «Под настроение», «По языку».
+export struct WaveSettingGroup {
+    name: string,
+    options: [WaveOption],
+}
+
+// Станция «Радио»: `more` — у жанра есть поджанры.
+export struct RadioItem {
+    id: string,
+    name: string,
+    image: image,
+    color: color,
+    more: bool,
+}
+
+export struct RadioGroup {
+    name: string,
+    stations: [RadioItem],
+}
+
+export struct WheelEntry {
+    name: string,
+    description: string,
+    cover: image,
+    round: bool,
+    control-accent: bool,
+}
+
+// trend: 0 — корона (первое место), 1 — без изменений, 2 — вверх, 3 — вниз, 4 — новый.
+export struct VibeRoomItem {
+    name: string,
+    first: image,
+    second: image,
+}
+
+export struct TopArtistItem {
+    name: string,
+    cover: image,
+    rank: string,
+    trend: int,
+    time: string,
+}
+
+// Строка окна «О треке»: роль и имя или описание; `link` — ведёт на альбом, `shimmer` —
+// заглушка на месте того, что грузится.
+export struct InfoLine {
+    title: string,
+    value: string,
+    link: bool,
+    shimmer: bool,
+}

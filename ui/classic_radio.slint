@@ -1,0 +1,285 @@
+// Классическая страница «Радио» (RadioPage) и окно настроек волны над плеером.
+
+import { Icons, Icon, ScrollBar } from "widgets.slint";
+import { App, T } from "state.slint";
+import { RadioItem, RadioGroup, WaveSettingGroup, WaveOption } from "models.slint";
+import { Classic, ClassicLabel, CIcons, PageTitle } from "classic_base.slint";
+
+global Station {
+    // У волн колеса бывает одна станция на всех, поэтому сверяется и название.
+    public pure function current(item: RadioItem, wave: bool) -> bool {
+        return App.radio-current == item.id && (wave || App.source-title == item.name);
+    }
+}
+
+// Круг станции: цвет сервера и значок, у играющей — знак паузы или запуска.
+component StationCircle inherits Rectangle {
+    in property <RadioItem> item;
+    in property <length> icon-size;
+    in property <bool> cover;
+    in property <bool> wave;
+    in property <bool> hot;
+    in property <bool> current;
+    border-radius: self.width / 2;
+    clip: cover;
+    background: item.color;
+    if wave && !(current || hot): Icon {
+        size: root.icon-size;
+        source: Icons.nav-wave;
+        colorize: #ffffff;
+    }
+    if !wave && item.image.width > 0: Image {
+        width: root.cover ? parent.width : root.icon-size;
+        height: self.width;
+        source: item.image;
+        image-fit: root.cover ? ImageFit.cover : ImageFit.contain;
+    }
+    if current || hot: Rectangle {
+        border-radius: self.width / 2;
+        background: #000000a6;
+        Icon {
+            size: min(24px, root.width / 2);
+            source: root.current && App.playing ? Icons.pause : Icons.play;
+            colorize: #ffffff;
+        }
+    }
+}
+
+// Плитка (RadioStationSquareDataTemplate): круг во всю ширину, название 14 через 12.
+component StationTile inherits Rectangle {
+    in property <RadioItem> item;
+    in property <bool> wave;
+    property <bool> current: Station.current(item, wave);
+    StationCircle {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: self.width;
+        item: root.item;
+        current: root.current;
+        icon-size: root.width * 0.8;
+        hot: ta.has-hover;
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            if root.current { App.play-pause(); }
+            else { App.play-station(root.item.id, root.item.name); }
+        }
+    }
+    ClassicLabel {
+        y: root.width + 12px;
+        width: parent.width;
+        height: min(40px, self.preferred-height);
+        text: root.item.name;
+        wrap: word-wrap;
+        overflow: elide;
+        horizontal-alignment: center;
+        font-family: Classic.font;
+        font-size: 14px;
+        font-weight: 600;
+        color: Classic.fg;
+    }
+}
+
+// Строка (RadioStationDataTemplate): высота 60, круг 48, название 16; стрелка ведёт к поджанрам.
+component StationRow inherits Rectangle {
+    in property <RadioItem> item;
+    property <bool> current: Station.current(item, false);
+    height: 60px;
+    border-radius: 4px;
+    background: ta.has-hover || more-ta.has-hover ? Classic.row-hover : transparent;
+    StationCircle {
+        x: 0;
+        width: 48px;
+        height: 48px;
+        item: root.item;
+        current: root.current;
+        icon-size: 36px;
+        hot: ta.has-hover;
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            if root.current { App.play-pause(); }
+            else { App.play-station(root.item.id, root.item.name); }
+        }
+    }
+    ClassicLabel {
+        x: 60.8px;
+        width: parent.width - 60.8px - (root.item.more ? 48px : 16px);
+        text: root.item.name;
+        overflow: elide;
+        vertical-alignment: center;
+        font-family: Classic.font;
+        font-size: 16px;
+        font-weight: 600;
+        color: Classic.fg;
+    }
+    if root.item.more: Icon {
+        x: parent.width - 22px;
+        size: 16px;
+        source: CIcons.right;
+        colorize: Classic.fg.with-alpha(more-ta.has-hover ? 0.7 : 1);
+    }
+    more-ta := TouchArea {
+        x: parent.width - self.width;
+        width: root.item.more ? 48px : 0px;
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { App.open-subgenres(root.item.id); }
+    }
+}
+
+export component ClassicRadio inherits Rectangle {
+    property <length> content-w: min(1280px, self.width - 64px);
+    property <length> left: (self.width - content-w) / 2;
+    // Плитки до 254 и строки от 254, между ними 20.
+    property <int> tile-cols: max(2, min(4, floor((content-w + 20px) / 146px)));
+    property <length> tile: min(254px, (content-w - (tile-cols - 1) * 20px) / tile-cols);
+    property <length> tile-h: tile + 76px;
+    property <int> cols: max(1, floor((content-w + 20px) / 274px));
+    property <length> row-w: (content-w - (cols - 1) * 20px) / cols;
+    property <string> genre: App.radio-genre;
+    changed genre => { flick.content-y = 0; }
+
+    flick := Flickable {
+        mouse-drag-pan-enabled: false;
+        width: root.width;
+        height: root.height;
+        content-height: body.preferred-height;
+        body := VerticalLayout {
+            x: root.left;
+            y: 0;
+            width: root.content-w;
+            alignment: start;
+            padding-bottom: 18px;
+            Rectangle {
+                height: 183.6px;
+                PageTitle {
+                    x: 0;
+                    y: 42px;
+                    width: parent.width;
+                    text: root.genre != "" ? root.genre : T.t("Радио");
+                }
+            }
+            if root.genre == "": Rectangle {
+                height: ceil(App.radio-tiles.length / root.tile-cols) * root.tile-h;
+                for item[i] in App.radio-tiles: StationTile {
+                    x: mod(i, root.tile-cols) * (root.tile + 20px);
+                    y: floor(i / root.tile-cols) * root.tile-h;
+                    width: root.tile;
+                    height: root.tile-h;
+                    item: item;
+                    wave: item.id == "user:onyourwave";
+                }
+            }
+            for group in App.radio-groups: VerticalLayout {
+                if group.name != "": ClassicLabel {
+                    height: 64px;
+                    text: group.name;
+                    vertical-alignment: center;
+                    font-family: Classic.font;
+                    font-size: 20px;
+                    font-weight: 700;
+                    color: Classic.fg;
+                }
+                Rectangle {
+                    height: ceil(group.stations.length / root.cols) * 60px;
+                    for item[i] in group.stations: StationRow {
+                        x: mod(i, root.cols) * (root.row-w + 20px);
+                        y: floor(i / root.cols) * 60px;
+                        width: root.row-w;
+                        item: item;
+                    }
+                }
+            }
+        }
+    }
+    ScrollBar {
+        content-y <=> flick.content-y;
+        content-height: flick.content-height;
+    }
+}
+
+// Ряд вариантов (ItemSliderStyle): рамка со скруглением 20, выбранный залит.
+component TuneRow inherits Rectangle {
+    in property <WaveSettingGroup> group;
+    in property <int> group-index;
+    // Длинные группы переносятся по четыре варианта.
+    property <int> cols: group.options.length > 5 ? 4 : max(1, group.options.length);
+    property <length> cell: self.width / cols;
+    height: ceil(group.options.length / cols) * 43px;
+    border-radius: 21px;
+    background: Classic.dark ? #313131 : #e5e5e5;
+    for option[o] in root.group.options: Rectangle {
+        x: mod(o, root.cols) * root.cell;
+        y: floor(o / root.cols) * 43px;
+        width: root.cell;
+        height: 43px;
+        border-radius: 21px;
+        background: option.selected ? Classic.accent : opt-ta.has-hover ? Classic.button-hover : transparent;
+        ClassicLabel {
+            x: 6px;
+            width: parent.width - 12px;
+            text: option.name;
+            overflow: elide;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            font-family: Classic.font;
+            font-size: 14px;
+            color: option.selected ? #000000 : Classic.fg;
+        }
+        opt-ta := TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => { App.tune-wave(root.group-index, o); }
+        }
+    }
+}
+
+// MiniPlayerRadioSettingsControl: ширина 575, отступы 40, 34, 40, 40.
+export component ClassicTune inherits Rectangle {
+    in property <length> limit;
+    width: 575px;
+    height: min(limit, col.preferred-height);
+    clip: true;
+    background: Classic.player-bg;
+    TouchArea { }
+    flick := Flickable {
+        mouse-drag-pan-enabled: false;
+        content-height: col.preferred-height;
+        col := VerticalLayout {
+            width: root.width;
+            padding-left: 40px;
+            padding-top: 34px;
+            padding-right: 40px;
+            padding-bottom: 40px;
+            alignment: start;
+            ClassicLabel {
+                text: T.t("Моя волна");
+                font-family: Classic.font;
+                font-size: 20px;
+                font-weight: 700;
+                color: Classic.fg;
+            }
+            Rectangle { height: 6px; }
+            for group[g] in App.wave-settings: VerticalLayout {
+                padding-top: 22px;
+                spacing: 10px;
+                ClassicLabel {
+                    text: group.name;
+                    font-family: Classic.font;
+                    font-size: 12px;
+                    color: Classic.fg;
+                }
+                TuneRow {
+                    group: group;
+                    group-index: g;
+                }
+            }
+        }
+    }
+    if flick.content-height > flick.height: ScrollBar {
+        content-y <=> flick.content-y;
+        content-height: flick.content-height;
+    }
+}

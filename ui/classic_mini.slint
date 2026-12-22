@@ -1,0 +1,150 @@
+// Классический мини-режим (OverlayPlayerPage): раскладка зависит от ширины и высоты окна.
+
+import { Cover, Icon } from "widgets.slint";
+import { App } from "state.slint";
+import { Classic, CIcons, BlurredCover, PlayerButton } from "classic_base.slint";
+
+component CornerButton inherits Rectangle {
+    in property <image> icon;
+    callback clicked;
+    width: 48px;
+    height: 32px;
+    background: ta.has-hover ? #ffffff1f : transparent;
+    Icon { size: 12px; source: root.icon; colorize: #ffffff; }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+export component ClassicMini inherits Rectangle {
+    property <bool> with-cover: self.height >= 272px;
+    property <bool> with-text: self.height >= 174px;
+    property <bool> wide: self.width >= 220px;
+    property <length> cover: max(0px, min(self.height - 152px, self.width - 40px));
+    property <length> step: wide ? 52px : 48px;
+    // Центр ряда кнопок: под обложкой или посередине вместе с названием.
+    property <length> mid: with-cover ? self.height - 59px : with-text ? self.height / 2 + 27px : self.height / 2;
+    property <float> progress: App.duration > 0 ? App.position / App.duration : 0;
+
+    BlurredCover { source: App.cover; }
+    TouchArea {
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                App.drag-window();
+            }
+        }
+        double-clicked => { App.toggle-mini(); }
+        scroll-event(e) => {
+            App.set-volume(App.wheel-volume(e.delta-y));
+            accept
+        }
+    }
+
+    if with-cover: Cover {
+        x: (root.width - root.cover) / 2;
+        y: 8px;
+        width: root.cover;
+        height: root.cover;
+        radius: 4px;
+        source: App.cover-big.width > 0 ? App.cover-big : App.cover;
+    }
+    if with-text: Text {
+        x: 12px;
+        y: root.mid - 75px;
+        width: parent.width - 24px;
+        height: 20px;
+        text: App.title;
+        overflow: elide;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        font-family: Classic.font;
+        font-size: 14px;
+        font-weight: 600;
+        color: #ffffff;
+    }
+    if with-text: Text {
+        x: 12px;
+        y: root.mid - 52px;
+        width: parent.width - 24px;
+        height: 16px;
+        text: App.artists;
+        overflow: elide;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        font-family: Classic.font;
+        font-size: 12px;
+        color: #ffffff;
+    }
+
+    if wide: PlayerButton {
+        x: root.width / 2 - 2 * root.step - 20px;
+        y: root.mid - 20px;
+        size: 40px;
+        icon-size: 20px;
+        icon: App.disliked ? CIcons.disliked : CIcons.dislike;
+        ink: App.disliked ? #ff0000 : #ffffff;
+        enabled: App.has-track;
+        clicked => { App.dislike(); }
+    }
+    PlayerButton {
+        x: root.width / 2 - root.step - 20px;
+        y: root.mid - 20px;
+        size: 40px;
+        icon-size: 20px;
+        icon: CIcons.prev;
+        ink: #ffffff;
+        enabled: App.has-track && App.can-prev;
+        clicked => { App.prev(); }
+    }
+    Rectangle {
+        x: root.width / 2 - 20px;
+        y: root.mid - 20px;
+        width: 40px;
+        height: 40px;
+        border-radius: 20px;
+        background: play-ta.has-hover ? #e6e6e6 : #ffffff;
+        Icon { size: 16px; source: App.can-pause ? CIcons.pause18 : CIcons.play18; colorize: #000000; }
+        play-ta := TouchArea { clicked => { App.play-pause(); } }
+    }
+    PlayerButton {
+        x: root.width / 2 + root.step - 20px;
+        y: root.mid - 20px;
+        size: 40px;
+        icon-size: 20px;
+        icon: CIcons.next;
+        ink: #ffffff;
+        enabled: App.has-track;
+        clicked => { App.next(); }
+    }
+    if wide: PlayerButton {
+        x: root.width / 2 + 2 * root.step - 20px;
+        y: root.mid - 20px;
+        size: 40px;
+        icon-size: 20px;
+        icon: App.liked ? CIcons.liked : CIcons.like;
+        ink: App.liked ? Classic.liked : #ffffff;
+        enabled: App.has-track;
+        clicked => { App.like(); }
+    }
+
+    CornerButton { x: 0; y: 0; icon: CIcons.back; clicked => { App.toggle-mini(); } }
+    CornerButton { x: parent.width - 48px; y: 0; icon: CIcons.close; clicked => { App.close(); } }
+
+    Rectangle {
+        x: 0;
+        y: parent.height - 3px;
+        height: 3px;
+        background: #ffffff14;
+        Rectangle {
+            x: 0;
+            width: parent.width * root.progress;
+            background: Classic.accent;
+        }
+    }
+    seek := TouchArea {
+        x: 0;
+        y: parent.height - 12px;
+        height: 8px;
+        enabled: App.has-track;
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { App.seek(max(0, min(1, self.mouse-x / self.width)) * App.duration); }
+    }
+}

@@ -2,8 +2,9 @@
 // панель справа, в шапке название, версия и E, ниже участники записи строками «роль — имя».
 
 import { Theme } from "theme.slint";
-import { Icons, Icon, ExplicitMark } from "widgets.slint";
-import { App, InfoLine } from "state.slint";
+import { Icons, Icon, ExplicitMark, Label } from "widgets.slint";
+import { App } from "state.slint";
+import { InfoLine } from "models.slint";
 
 // Строка `InfoBlock`: заголовок (h4, шрифт заголовков 16 medium) и под ним значение (Caption
 // оригинала: text l, medium), между ними 4. Строка не ниже 24 — `line-height` оригинала
@@ -12,7 +13,7 @@ component InfoRow inherits VerticalLayout {
     in property <InfoLine> line;
     callback clicked;
     spacing: Theme.spacer-size-xxxs;
-    if line.title != "": Text {
+    if line.title != "": Label {
         text: line.title;
         wrap: word-wrap;
         height: max(Theme.font-line-height-label-l, self.preferred-height);
@@ -21,19 +22,23 @@ component InfoRow inherits VerticalLayout {
         font-weight: 500;
         color: Theme.controls-color-primary-text-enabled-variant;
     }
-    Text {
+    if line.link: Label {
         text: line.value;
         wrap: word-wrap;
         height: max(Theme.font-line-height-label-l, self.preferred-height);
         font-size: Theme.font-size-label-l;
         font-weight: 500;
-        color: line.link && link-ta.has-hover ? Theme.controls-color-primary-text-enabled-variant : Theme.controls-color-primary-text-enabled;
+        color: self.has-hover ? Theme.controls-color-primary-text-enabled-variant : Theme.controls-color-primary-text-enabled;
         animate color { duration: App.motion ? Theme.duration-transition : 0ms; easing: ease; }
-        link-ta := TouchArea {
-            enabled: line.link;
-            mouse-cursor: line.link ? MouseCursor.pointer : MouseCursor.default;
-            clicked => { root.clicked(); }
-        }
+        clicked => { root.clicked(); }
+    }
+    if !line.link: Label {
+        text: line.value;
+        wrap: word-wrap;
+        height: max(Theme.font-line-height-label-l, self.preferred-height);
+        font-size: Theme.font-size-label-l;
+        font-weight: 500;
+        color: Theme.controls-color-primary-text-enabled;
     }
 }
 
@@ -66,7 +71,7 @@ export component TrackAboutModal inherits Rectangle {
         y: 1px;
         width: root.width - 34px;
         height: 2 * Theme.spacer-size-xl + max(close.height, title.height);
-        title := Text {
+        title := Label {
             x: 0px;
             y: Theme.spacer-size-xl + max(0px, (close.height - self.height) / 2);
             width: close.x - Theme.spacer-size-xxs - (App.track-about-explicit ? 22px : 0px);
@@ -104,6 +109,7 @@ export component TrackAboutModal inherits Rectangle {
     // место полосы прокрутки оригинала (`scrollbar-gutter: stable`), чтобы ширина строк была
     // как у него.
     Flickable {
+        mouse-drag-pan-enabled: false;
         x: 1px;
         y: header.y + header.height;
         width: root.width - 2px;

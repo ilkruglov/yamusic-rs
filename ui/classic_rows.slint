@@ -1,0 +1,296 @@
+// Строки треков классического интерфейса и шапка колонок (шаблоны Tracks из разметки 4.54).
+
+import { Cover, Icon, ArtistLinks } from "widgets.slint";
+import { App, T } from "state.slint";
+import { TrackItem } from "models.slint";
+import { Classic, ClassicLabel, CIcons, CommandButton, PlayingDot, PlayBadge } from "classic_base.slint";
+
+export component ExplicitMark inherits Rectangle {
+    width: 11px;
+    height: 11px;
+    border-width: 1px;
+    border-color: Classic.gray;
+    border-radius: 2px;
+    ClassicLabel {
+        y: (parent.height - self.height) / 2 - 0.4px;
+        text: "E";
+        font-family: Classic.font;
+        font-size: 7px;
+        font-weight: 700;
+        color: Classic.gray;
+    }
+}
+
+// Место в чарте и движение под ним: 1 стоит, 2 вверх, 3 вниз, 4 новый.
+export component PlaceMark inherits Rectangle {
+    in property <string> pos;
+    in property <int> trend;
+    width: 24px;
+    height: 60px;
+    ClassicLabel {
+        x: 0;
+        y: 11px;
+        width: 20px;
+        text: root.pos;
+        horizontal-alignment: center;
+        font-family: Classic.font;
+        font-size: 14px;
+        color: Classic.fg;
+    }
+    if trend == 1: Rectangle {
+        x: 6px;
+        y: 38px;
+        width: 8px;
+        height: 1px;
+        background: #999999;
+    }
+    if trend == 2 || trend == 3: Path {
+        x: 6px;
+        y: 37px;
+        width: 8px;
+        height: 6px;
+        viewbox-width: 8;
+        viewbox-height: 6;
+        commands: root.trend == 2 ? "M 4 0 L 8 6 L 0 6 Z" : "M 0 0 L 8 0 L 4 6 Z";
+        fill: root.trend == 2 ? #1aad1a : #ff3333;
+    }
+    if trend == 4: Rectangle {
+        x: 0;
+        y: 36px;
+        width: 20px;
+        height: 10px;
+        border-radius: 2px;
+        background: Classic.accent;
+        ClassicLabel {
+            text: "NEW";
+            font-family: Classic.font;
+            font-size: 7px;
+            font-weight: 700;
+            color: #000000;
+        }
+    }
+}
+
+// Колонки: номер или обложка | 2* | 1* | 1* | лайк 36 | длительность 40.
+export component ClassicTrack inherits Rectangle {
+    in property <TrackItem> item;
+    in property <bool> current;
+    // Номер вместо обложки: альбом и подкаст.
+    in property <bool> numbered;
+    in property <string> number;
+    // Место в чарте: колонка 24 слева. Движение — как у ChartRow.trend.
+    in property <string> place;
+    in property <int> trend;
+    in property <string> block;
+    in property <int> index;
+    callback play;
+    callback like;
+
+    property <length> pad-l: numbered ? 0.8px : 6px;
+    property <length> place-w: place != "" ? 24.8px : 0px;
+    in property <bool> faved;
+    property <bool> liked: faved || App.track-liked(item.id, App.likes-revision);
+    property <bool> hot: ta.has-hover || artist-links.hovered || artist-ta.has-hover || album-ta.has-hover || like.hovered || more.hovered;
+    property <length> lead: pad-l + place-w + (numbered ? 40px : 48px);
+    property <length> flex: max(0px, self.width - pad-l - lead - 76px);
+    property <length> title-x: lead + (numbered ? 14px : 18px);
+    property <length> title-w: max(0px, numbered ? self.width - 90px - title-x : flex / 2 - 30px);
+    height: numbered ? 45.6px : 60px;
+    background: current ? Classic.row-current : hot ? Classic.row-hover : transparent;
+
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.play(); }
+        pointer-event(e) => {
+            if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
+                App.row-menu(root.block, root.index, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+    }
+
+    if place != "": PlaceMark { x: root.pad-l; y: 0; pos: root.place; trend: root.trend; }
+
+    if numbered && !hot && !current: ClassicLabel {
+        x: 0.8px;
+        width: 40px;
+        text: root.number;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        font-family: Classic.font;
+        font-size: 16px;
+        color: Classic.gray;
+    }
+    if numbered && (hot || current): Rectangle {
+        x: 0.8px;
+        width: 40px;
+        if root.hot: PlayBadge { pause: root.current && App.playing; }
+        if !root.hot: PlayingDot { }
+    }
+    if !numbered: Rectangle {
+        x: root.pad-l + root.place-w;
+        width: 48px;
+        height: 48px;
+        Cover {
+            width: 48px;
+            height: 48px;
+            radius: 4px;
+            background: self.source.width > 0 ? transparent : Classic.placeholder;
+            source: root.item.cover;
+        }
+        if root.hot || root.current: Rectangle {
+            border-radius: 4px;
+            background: #222222cc;
+            if root.hot: PlayBadge { pause: root.current && App.playing; }
+            if !root.hot: PlayingDot { }
+        }
+    }
+
+    HorizontalLayout {
+        x: root.title-x;
+        width: root.title-w;
+        alignment: start;
+        if root.item.date != "": ClassicLabel {
+            text: root.item.date + "  ";
+            vertical-alignment: center;
+            font-family: Classic.font;
+            font-size: 14px;
+            color: Classic.gray;
+        }
+        ClassicLabel {
+            max-width: self.preferred-width;
+            text: root.item.title;
+            overflow: elide;
+            vertical-alignment: center;
+            font-family: Classic.font;
+            font-size: 14px;
+            color: root.item.available ? Classic.fg : Classic.gray;
+        }
+        if root.item.version != "": ClassicLabel {
+            max-width: self.preferred-width;
+            text: " " + root.item.version;
+            overflow: elide;
+            vertical-alignment: center;
+            font-family: Classic.font;
+            font-size: 14px;
+            color: Classic.gray;
+        }
+        if root.item.explicit: Rectangle {
+            width: 19px;
+            ExplicitMark { x: 8px; }
+        }
+    }
+
+    artist-links := ArtistLinks {
+        visible: !numbered && root.item.artist-names.length > 0;
+        x: root.lead + root.flex / 2 + 18.8px;
+        y: 15px;
+        width: min(self.content-width, root.flex / 4 - 20px);
+        height: 30px;
+        names: root.item.artist-names;
+        font-family: Classic.font;
+        font-size: 14px;
+        font-weight: 400;
+        ink: Classic.fg;
+        ink-hover: Classic.fg.with-alpha(0.7);
+        clicked(i) => { App.row-open-artist(root.block, root.index, i); }
+    }
+    artist-ta := TouchArea {
+        visible: !numbered && root.item.artist-names.length == 0;
+        x: root.lead + root.flex / 2;
+        y: 15px;
+        width: root.flex / 4;
+        height: 30px;
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { App.row-open-artist(root.block, root.index, 0); }
+    }
+    if !numbered && root.item.artist-names.length == 0: ClassicLabel {
+        x: root.lead + root.flex / 2 + 18.8px;
+        width: min(self.preferred-width, root.flex / 4 - 20px);
+        text: root.item.artists;
+        overflow: elide;
+        vertical-alignment: center;
+        font-family: Classic.font;
+        font-size: 14px;
+        color: Classic.fg.with-alpha(artist-ta.has-hover ? 0.7 : 1);
+    }
+    album-ta := TouchArea {
+        visible: !numbered;
+        x: root.lead + root.flex * 3 / 4;
+        y: 15px;
+        width: root.flex / 4;
+        height: 30px;
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { App.row-open-album(root.block, root.index); }
+    }
+    if !numbered: ClassicLabel {
+        x: root.lead + root.flex * 3 / 4 + 19px;
+        width: min(self.preferred-width, root.flex / 4 - 24px);
+        text: root.item.album;
+        overflow: elide;
+        vertical-alignment: center;
+        font-family: Classic.font;
+        font-size: 14px;
+        color: album-ta.has-hover ? Classic.fg : Classic.gray;
+    }
+
+    if liked && !hot: Icon {
+        x: root.width - 68.8px;
+        size: 20px;
+        source: CIcons.liked;
+        colorize: Classic.gray;
+    }
+    if !hot: ClassicLabel {
+        x: root.width - 48.4px;
+        width: 56px;
+        text: root.item.duration;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        font-family: Classic.font;
+        font-size: 15px;
+        color: Classic.gray;
+    }
+    like := CommandButton {
+        visible: root.hot;
+        x: root.width - 76.8px;
+        icon: root.liked ? CIcons.liked : CIcons.like;
+        clicked => { root.like(); }
+    }
+    more := CommandButton {
+        visible: root.hot;
+        x: root.width - 38.8px;
+        icon: CIcons.more;
+        clicked => { App.row-menu(root.block, root.index, self.absolute-position.x + 18px, self.absolute-position.y + 36px); }
+    }
+}
+
+component ColumnText inherits ClassicLabel {
+    vertical-alignment: center;
+    font-family: Classic.font;
+    font-size: 12px;
+    letter-spacing: 1.2px;
+    color: Classic.header-fg;
+}
+
+// Подписи колонок; смещения — как у строки той же ширины.
+export component ClassicColumns inherits Rectangle {
+    in property <bool> numbered;
+    in property <bool> chart;
+    in property <length> title-x: 6px;
+    property <length> pad-l: numbered ? 0.8px : 6px;
+    property <length> lead: pad-l + 48px + (chart ? 24.8px : 0px);
+    property <length> flex: max(0px, self.width - pad-l - lead - 76px);
+    height: 17px;
+    if root.numbered || root.chart: ColumnText {
+        x: (root.chart ? 16px : 18px) - self.width / 2;
+        text: "#";
+    }
+    ColumnText { x: root.title-x; text: T.t("Трек").to-uppercase(); }
+    if !root.numbered: ColumnText { x: root.lead + root.flex / 2 + 18.8px; text: T.t("Исполнитель").to-uppercase(); }
+    if !root.numbered: ColumnText { x: root.lead + root.flex * 3 / 4 + 19px; text: T.t("Альбом").to-uppercase(); }
+    Icon {
+        x: root.width - 20px;
+        size: 13px;
+        source: CIcons.clock;
+        colorize: Classic.header-fg;
+    }
+}

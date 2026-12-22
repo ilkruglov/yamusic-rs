@@ -19,7 +19,7 @@ use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::output::{TAP, TAP_LEN};
+use yamusic_core::audio::output::{TAP, TAP_LEN};
 
 /// Сторона холста: `desktopSizePx` оригинала. Браузер растягивает его на 250% ширины блока.
 const SIZE: usize = 650;

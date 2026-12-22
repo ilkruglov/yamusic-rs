@@ -1,8 +1,9 @@
 // История прослушиваний: сверху вкладки дней, ниже по дням — откуда слушали и треки.
 
 import { Theme } from "theme.slint";
-import { Icons, Icon, Cover, Pic, Shimmer, NavCircle, ScrollBar } from "widgets.slint";
-import { T, App, HistRow } from "state.slint";
+import { Icons, Icon, Cover, Pic, Shimmer, NavCircle, ScrollBar, Label } from "widgets.slint";
+import { T, App } from "state.slint";
+import { HistRow } from "models.slint";
 import { TrackRow, AlbumTrackRow } from "rows.slint";
 import { CarouselArrow } from "shelf.slint";
 
@@ -18,7 +19,7 @@ component DayTab inherits Rectangle {
     border-color: selected ? Theme.controls-color-primary-outline-selected-stroke : transparent;
     background: ta.has-hover ? Theme.controls-color-secondary-default-hovered : Theme.controls-color-secondary-default-enabled;
     animate background { duration: App.motion ? 150ms : 0ms; }
-    t := Text {
+    t := Label {
         text: root.text;
         font-size: Theme.font-size-label-m;
         font-weight: 700;
@@ -33,7 +34,7 @@ component GroupHeader inherits Rectangle {
     in property <length> pad;
     callback open();
     property <length> cy: hr.label != "" ? 30px : 0px;
-    if hr.label != "": Text {
+    if hr.label != "": Label {
         x: root.pad;
         y: 0;
         height: 18px;
@@ -53,7 +54,7 @@ component GroupHeader inherits Rectangle {
         Pic { width: parent.width; height: parent.height; source: hr.cover; }
     }
     if !hr.round: Cover { x: root.pad; y: root.cy; width: 58px; height: 58px; radius: Theme.radius-size-s; source: hr.cover; }
-    title := Text {
+    title := Label {
         x: root.pad + 70px;
         y: root.cy + 8px;
         height: 22px;
@@ -70,10 +71,10 @@ component GroupHeader inherits Rectangle {
         size: 24px;
         colorize: Theme.controls-color-primary-text-enabled;
     }
-    Text {
+    Label {
         x: root.pad + 70px;
         y: root.cy + 30px;
-        width: 450px;
+        width: min(self.preferred-width, 450px);
         text: hr.subtitle;
         overflow: elide;
         font-size: Theme.font-size-label-m;
@@ -97,6 +98,7 @@ export component HistoryPage inherits Rectangle {
     property <length> row-x: pad - 8px;
 
     flick := Flickable {
+        mouse-drag-pan-enabled: false;
         y: root.top;
         width: root.width;
         height: root.height - root.top;
@@ -112,7 +114,7 @@ export component HistoryPage inherits Rectangle {
             y: r.y;
             width: root.width;
             height: r.kind == 0 ? 26px : r.kind == 1 ? (r.label != "" ? 88px : 58px) : 56px;
-            if r.kind == 0: Text {
+            if r.kind == 0: Label {
                 x: root.pad;
                 y: 0;
                 height: 26px;
@@ -162,7 +164,7 @@ export component HistoryPage inherits Rectangle {
         enabled: App.can-back;
         clicked => { App.go-back(); }
     }
-    Text {
+    Label {
         x: root.pad + 48px;
         y: 25px;
         height: 32px;
@@ -175,6 +177,7 @@ export component HistoryPage inherits Rectangle {
     }
 
     tabs := Flickable {
+        mouse-drag-pan-enabled: false;
         x: root.pad;
         y: 73px;
         width: root.width - root.pad - (overflow ? 105px : root.pad);

@@ -1,0 +1,69 @@
+name: Не как в оригинале
+description: Отступ, цвет, шрифт, анимация или поведение отличается от официального приложения
+labels: [1в1]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        RS повторяет официальное приложение один в один, поэтому любое расхождение — это ошибка. Сверка идёт по скриншотам, так что без двух картинок разобраться не выйдет.
+
+        Сделайте оба скриншота **при одинаковом размере окна и одной теме**, лучше на одной и той же странице. Закрепы и рекомендации показывают ваши вкусы, их можно закрасить.
+
+  - type: dropdown
+    id: skin
+    attributes:
+      label: С чем сравниваете
+      options:
+        - Современное оформление и приложение Яндекс Музыки для компьютера
+        - Классическое оформление и старое приложение из Microsoft Store
+        - Android и официальное приложение для Android
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Версии
+      description: RS и официального приложения.
+      placeholder: "RS 1.2.0, оригинал — из «О программе»"
+    validations:
+      required: true
+
+  - type: input
+    id: where
+    attributes:
+      label: Где
+      description: Страница или элемент.
+      placeholder: "Страница альбома, кнопка «Слушать»"
+    validations:
+      required: true
+
+  - type: textarea
+    id: original
+    attributes:
+      label: Скриншот оригинала
+    validations:
+      required: true
+
+  - type: textarea
+    id: rs
+    attributes:
+      label: Скриншот RS
+      description: Тот же размер окна и та же тема.
+    validations:
+      required: true
+
+  - type: textarea
+    id: diff
+    attributes:
+      label: В чём разница
+      description: Если на глаз не видно сразу, обведите на скриншоте или опишите словами.
+
+  - type: dropdown
+    id: theme
+    attributes:
+      label: Тема
+      options:
+        - Тёмная
+        - Светлая
+        - В обеих

@@ -2,7 +2,7 @@
 //! Словарь — «русская строка → строка на выбранном языке»: русские строки интерфейса
 //! совпадают с русским словарём оригинала, так что ключи не нужны.
 
-use crate::assets::Asar;
+use yamusic_core::data::assets::Asar;
 use serde_json::Value;
 use std::cell::RefCell;
 use std::collections::HashMap;

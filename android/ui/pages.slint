@@ -102,6 +102,7 @@ export global Pages {
     // 0 волна по треку, 1 лайк, 2 следующим, 3 в очередь, 4 поделиться, 6 альбом, 7 исполнитель, 8 дизлайк, 10 о треке.
     callback menu-action(int);
     callback pick(int);
+    callback pick-current();
 
     in-out property <bool> artists-open;
     in property <[string]> artist-names;
@@ -749,9 +750,10 @@ component BlockView inherits Rectangle {
     in property <Icons> icons;
     in property <length> artist-h;
     property <int> kind: root.block.kind;
-    property <bool> has-heading: root.block.title != "" && root.kind != K.artist-head && root.kind != K.album-head && root.kind != K.list-head && root.kind != K.likes-head && root.kind != K.wave && root.kind != K.link && root.kind != K.about && root.kind != K.text && root.kind != K.empty;
+    property <bool> has-heading: root.block.title != "" && root.kind != K.artist-head && root.kind != K.album-head && root.kind != K.list-head && root.kind != K.likes-head && root.kind != K.wave && root.kind != K.link && root.kind != K.about && root.kind != K.text && root.kind != K.empty && root.kind != K.vibes;
     property <length> head-h: root.has-heading ? 56px : 0;
-    property <length> top: root.head-h + (root.block.chips.length > 0 && root.kind != K.chips ? 52px : 0);
+    // У волн вкладки в одной строке с заголовком.
+    property <length> top: root.kind == K.vibes ? 56px : root.head-h + (root.block.chips.length > 0 && root.kind != K.chips ? 52px : 0);
     property <int> columns: clamp(floor((root.width - 20px) / 160px), 2, 6);
     property <length> cell: (root.width - 32px - (root.columns - 1) * 12px) / root.columns;
     property <length> release-w: root.width > 560px ? 320px : root.width - 24px;
@@ -768,7 +770,7 @@ component BlockView inherits Rectangle {
         : root.kind == K.rows ? root.block.cards.length * 76px
         : root.kind == K.pair ? 84px
         : root.kind == K.promo ? (root.width - 32px) * 0.56 + 64px
-        : root.kind == K.vibes ? 196px
+        : root.kind == K.vibes ? 88px
         : root.kind == K.chips ? 52px
         : root.kind == K.wave ? 104px
         : root.kind == K.concerts ? root.card-rows * (root.cell * 1.4 + 88px)
@@ -780,7 +782,7 @@ component BlockView inherits Rectangle {
         : root.kind == K.artist-head ? root.artist-h
         : root.kind == K.list-head ? 436px
         : root.kind == K.play ? 88px
-        : root.kind == K.banners ? (root.width - 48px) * 0.6 + 64px
+        : root.kind == K.banners ? (root.width - 32px) * 0.613 + 64px
         : root.kind == K.grid ? root.card-rows * (root.cell + 64px)
         : root.kind == K.text ? txt.preferred-height + 16px
         : root.kind == K.empty ? 120px
@@ -799,7 +801,7 @@ component BlockView inherits Rectangle {
         clicked => { Pages.more(root.index); }
     }
 
-    if root.block.chips.length > 0 && root.kind != K.chips: Chips {
+    if root.block.chips.length > 0 && root.kind != K.chips && root.kind != K.vibes: Chips {
         y: root.head-h;
         chips: root.block.chips;
         chip: root.block.chip;
@@ -993,14 +995,57 @@ component BlockView inherits Rectangle {
         }
     }
     if root.kind == K.vibes: Flickable {
+        y: 0;
+        height: 56px;
+        HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            padding-top: 12px;
+            padding-bottom: 4px;
+            spacing: 8px;
+            alignment: start;
+            Text {
+                text: root.block.title;
+                color: T.fg;
+                font-family: T.display-font;
+                font-weight: 800;
+                font-size: 24px;
+                vertical-alignment: center;
+            }
+            HorizontalLayout {
+                spacing: 2px;
+                for c[i] in root.block.chips: Rectangle {
+                    border-radius: 20px;
+                    background: i == root.block.chip ? T.card : transparent;
+                    HorizontalLayout {
+                        padding-left: 16px;
+                        padding-right: 16px;
+                        Text {
+                            text: c;
+                            color: i == root.block.chip ? T.fg : T.fg.with-alpha(0.50);
+                            font-size: 16px;
+                            font-weight: 500;
+                            vertical-alignment: center;
+                        }
+                    }
+                    TouchArea {
+                        clicked => { Pages.chip(root.index, i); }
+                    }
+                }
+            }
+        }
+    }
+    // Карточки во всю ширину, листаются вбок.
+    if root.kind == K.vibes: vibes := Flickable {
         y: root.top;
-        height: 196px;
-        content-width: 16px + root.block.cards.length * 152px + 4px;
+        property <length> w: self.width - 32px;
+        height: 88px;
+        content-width: 16px + root.block.cards.length * (self.w + 8px) + 8px;
         for c[i] in root.block.cards: Rectangle {
-            x: 16px + i * 152px;
-            y: 8px;
-            width: 140px;
-            height: 180px;
+            x: 16px + i * (vibes.w + 8px);
+            y: 12px;
+            width: vibes.w;
+            height: 64px;
             border-radius: 16px;
             clip: true;
             background: c.bg;
@@ -1011,20 +1056,33 @@ component BlockView inherits Rectangle {
                 image-fit: cover;
             }
             VerticalLayout {
-                padding: 12px;
-                alignment: end;
+                padding-left: 16px;
+                padding-right: 16px;
+                alignment: center;
                 Text {
-                    text: c.sub2;
-                    color: c.fg.transparentize(0.3);
-                    font-size: 12px;
-                    wrap: word-wrap;
+                    text: c.subtitle;
+                    color: c.fg.transparentize(0.2);
+                    font-size: 15px;
+                    horizontal-alignment: center;
+                    overflow: elide;
                 }
-                Text {
-                    text: c.title;
-                    color: c.fg;
-                    font-size: 17px;
-                    font-weight: 700;
-                    wrap: word-wrap;
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 6px;
+                    Image {
+                        y: (parent.height - self.height) / 2;
+                        width: 16px;
+                        height: 16px;
+                        source: root.icons.play-small;
+                        colorize: c.fg;
+                    }
+                    Text {
+                        text: c.title;
+                        color: c.fg;
+                        font-size: 20px;
+                        font-weight: 700;
+                        overflow: elide;
+                    }
                 }
             }
             TouchArea {
@@ -1426,35 +1484,38 @@ component BlockView inherits Rectangle {
             }
         }
     }
+    // Промо во всю ширину: картинка целиком, под ней две строки шириной карточки.
     if root.kind == K.banners: banners := Flickable {
         y: root.top;
-        property <length> w: self.width - 48px;
-        height: self.w * 0.6 + 64px;
-        content-width: 16px + root.block.cards.length * (self.w + 12px) + 4px;
+        property <length> w: self.width - 32px;
+        property <length> h: self.w * 0.613;
+        height: self.h + 64px;
+        content-width: 16px + root.block.cards.length * (self.w + 8px) + 8px;
         for c[i] in root.block.cards: Rectangle {
-            x: 16px + i * (banners.w + 12px);
+            x: 16px + i * (banners.w + 8px);
             width: banners.w;
             Cover {
+                y: 0;
                 width: banners.w;
-                height: banners.w * 0.6;
+                height: banners.h;
                 radius: 12px;
                 source: c.cover;
             }
             Text {
-                y: banners.w * 0.6 + 10px;
-                width: banners.width;
+                y: banners.h + 8px;
+                width: banners.w;
                 text: c.title;
                 color: T.fg;
-                font-size: 17px;
+                font-size: 16px;
                 font-weight: 500;
                 overflow: elide;
             }
             Text {
-                y: banners.w * 0.6 + 32px;
-                width: banners.width;
+                y: banners.h + 32px;
+                width: banners.w;
                 text: c.subtitle;
                 color: T.fg.with-alpha(0.50);
-                font-size: 14px;
+                font-size: 16px;
                 overflow: elide;
             }
             TouchArea {
@@ -1547,34 +1608,60 @@ export component MiniPlayer inherits Rectangle {
         width: parent.width * clamp(Now.progress, 0, 1);
         background: T.mini-fill;
     }
-    Cover {
-        x: 10px;
-        y: 8px;
-        width: 44px;
-        height: 44px;
-        source: Now.cover;
+    Rectangle {
+        x: 0;
+        width: parent.width - 104px;
+        height: parent.height;
+        clip: true;
+        Rectangle {
+            x: swipe.shift;
+            animate x { duration: swipe.pressed ? 0ms : 200ms; }
+            width: parent.width;
+            height: parent.height;
+            Cover {
+                x: 10px;
+                y: 8px;
+                width: 44px;
+                height: 44px;
+                source: Now.cover;
+            }
+            Text {
+                x: 66px;
+                y: 10px;
+                width: parent.width - 66px;
+                text: Now.title;
+                color: T.fg;
+                font-size: 17px;
+                font-weight: 500;
+                overflow: elide;
+            }
+            Text {
+                x: 66px;
+                y: 32px;
+                width: parent.width - 66px;
+                text: Now.artists;
+                color: T.fg.with-alpha(0.50);
+                font-size: 14px;
+                overflow: elide;
+            }
+        }
     }
-    Text {
-        x: 66px;
-        y: 10px;
-        width: parent.width - 66px - 104px;
-        text: Now.title;
-        color: T.fg;
-        font-size: 17px;
-        font-weight: 500;
-        overflow: elide;
-    }
-    Text {
-        x: 66px;
-        y: 32px;
-        width: parent.width - 66px - 104px;
-        text: Now.artists;
-        color: T.fg.with-alpha(0.50);
-        font-size: 14px;
-        overflow: elide;
-    }
-    TouchArea {
-        clicked => { root.open(); }
+    swipe := TouchArea {
+        property <length> shift: self.pressed ? self.mouse-x - self.pressed-x : 0px;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.up && abs(self.mouse-x - self.pressed-x) > abs(self.mouse-y - self.pressed-y) {
+                if self.mouse-x - self.pressed-x < -56px {
+                    Now.next();
+                } else if self.mouse-x - self.pressed-x > 56px {
+                    Now.prev();
+                }
+            }
+        }
+        clicked => {
+            if abs(self.mouse-x - self.pressed-x) <= 56px {
+                root.open();
+            }
+        }
     }
     Rectangle {
         x: parent.width - 100px;
@@ -1750,9 +1837,23 @@ export component PageView inherits Rectangle {
         background: T.bg;
         border-width: 1.5px;
         border-color: #d9c6ff;
+        TouchArea {
+            x: 50px;
+            y: 0;
+            width: parent.width - 50px;
+            height: parent.height;
+            clicked => {
+                if query-input.has-focus {
+                    query-input.clear-focus();
+                }
+                query-input.focus();
+            }
+        }
         Rectangle {
             x: 2px;
+            y: 0;
             width: 48px;
+            height: parent.height;
             Path {
                 width: 24px;
                 height: 24px;
@@ -1766,9 +1867,23 @@ export component PageView inherits Rectangle {
                 clicked => { Pages.back(); }
             }
         }
+        // До пробела Android держит слово в preedit, не в text. Без этой проверки подсказка
+        // остаётся поверх набора.
+        if Pages.query == "" && query-input.preedit-text == "": Text {
+            x: 50px;
+            y: 0;
+            width: parent.width - 66px;
+            height: parent.height;
+            text: "Трек, альбом, исполнитель, подкаст";
+            color: T.fg.with-alpha(0.40);
+            font-size: 17px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
         FocusScope {
-            x: 48px;
-            width: parent.width - 64px;
+            x: 50px;
+            y: 0;
+            width: parent.width - 66px;
             height: parent.height;
             capture-key-pressed(e) => {
                 if e.text == Key.Back {
@@ -1777,25 +1892,24 @@ export component PageView inherits Rectangle {
                 }
                 reject
             }
-            TextInput {
+            query-input := TextInput {
+                x: 0;
+                y: 0;
+                width: parent.width;
+                height: parent.height;
                 text <=> Pages.query;
                 color: T.fg;
                 font-size: 17px;
                 vertical-alignment: center;
                 single-line: true;
+                init => {
+                    if Pages.query == "" {
+                        self.focus();
+                    }
+                }
                 edited => { Pages.search-edited(self.text); }
                 accepted => { Pages.search-submit(self.text); }
             }
-        }
-        if Pages.query == "": Text {
-            x: 50px;
-            width: parent.width - 64px;
-            height: parent.height;
-            text: "Трек, альбом, исполнитель, подкаст";
-            color: T.fg.with-alpha(0.40);
-            font-size: 17px;
-            vertical-alignment: center;
-            overflow: elide;
         }
     }
 

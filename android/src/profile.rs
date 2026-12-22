@@ -1,14 +1,22 @@
 //! Профиль и настройки.
 
-use crate::api::{self, Api};
-use crate::config::{log, Config, CROSSFADE_SECS};
-use crate::player::{Cmd, Player};
-use crate::{eq, original, sys, update, App, Prof, T};
+use crate::{original, sys, App, Prof, T};
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedPixelBuffer, SharedString, VecModel};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::Arc;
+use yamusic_core::api::{self, Api};
+use yamusic_core::audio::eq;
+use yamusic_core::config::{log, Config};
+use yamusic_core::player::{Cmd, Player};
+use yamusic_core::update::{self, AppInfo};
+
+const APP: AppInfo<'static> = AppInfo {
+    name: env!("CARGO_PKG_NAME"),
+    version: env!("CARGO_PKG_VERSION"),
+    repository: env!("CARGO_PKG_REPOSITORY"),
+};
 
 const SUPPORT_CHAT: &str =
     "https://yandex.ru/chat?context=%7B%22entrypoint%22%3A%22web_desktop%22%7D#/user/ee219503-b69b-9484-405b-6877a510e13c";
@@ -80,7 +88,7 @@ pub fn bind(ui: &App, player: &Player) {
         c.allow_explicit = allow;
         c.add_to_end = p.get_to_end();
         c.wave_motion = p.get_wave_motion();
-        let crossfade = if p.get_crossfade() { CROSSFADE_SECS } else { 0 };
+        let crossfade = if p.get_crossfade() { c.crossfade_len() } else { 0 };
         if crossfade != c.crossfade_secs {
             c.crossfade_secs = crossfade;
             pl.send(Cmd::Crossfade(c.crossfade()));
@@ -224,7 +232,7 @@ fn apply_theme(ui: &App) {
 
 fn check_updates(ui: &App) {
     let weak = ui.as_weak();
-    std::thread::spawn(move || match update::check() {
+    std::thread::spawn(move || match update::check(APP) {
         Ok(Some(r)) => {
             let _ = slint::invoke_from_event_loop(move || {
                 RELEASE_PAGE.with(|p| *p.borrow_mut() = r.page);

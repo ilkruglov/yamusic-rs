@@ -1,8 +1,9 @@
 // «Моя волна»: колесо вайбов, кнопка запуска и фоновое пятно в цветах трека.
 
 import { Theme } from "theme.slint";
-import { Icons, Icon, HoverIcon, BarButton, Cover, ScrollBar, FadeOnKey, LikePop } from "widgets.slint";
-import { T, App, WheelEntry, WaveOption } from "state.slint";
+import { Icons, Icon, HoverIcon, BarButton, Cover, ScrollBar, FadeOnKey, LikePop, Label } from "widgets.slint";
+import { T, App } from "state.slint";
+import { WheelEntry, WaveOption } from "models.slint";
 import { VolumePopup } from "popups.slint";
 
 component GlassButton inherits Rectangle {
@@ -121,14 +122,14 @@ component WheelSlot inherits Rectangle {
         width: max(0px, root.width - self.x - 36px);
         alignment: center;
         spacing: 4px;
-        if entry.description != "": Text {
+        if entry.description != "": Label {
             text: entry.description;
             overflow: elide;
             font-size: Theme.font-size-label-m;
             font-weight: 500;
             color: #ffffff.with-alpha(0.5 * root.alpha);
         }
-        Text {
+        Label {
             text: entry.name;
             wrap: word-wrap;
             overflow: elide;
@@ -153,7 +154,10 @@ component FitTitle inherits Rectangle {
     in property <string> longest;
     in property <bool> link;
     in property <bool> compact;
-    callback clicked;
+    // Только ловить клик по надписи поверх фото исполнителя, не рисуя её.
+    in property <bool> hit-only;
+    // Середина и низ надписи в координатах окна.
+    callback clicked(length, length);
 
     property <length> w: root.width;
     property <length> h: root.height;
@@ -197,9 +201,20 @@ component FitTitle inherits Rectangle {
         : fits(w32.preferred-width, p32.preferred-height, 32px) ? 32px
         : bottom;
 
-    shown := Text {
+    // Кликабельна только сама надпись, а не пустое место вокруг.
+    if root.link: TouchArea {
+        width: min(w, line.preferred-width);
+        height: min(h, shown.preferred-height);
+        x: (w - self.width) / 2;
+        y: (h - self.height) / 2;
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height); }
+    }
+
+    shown := Label {
         width: w;
         height: h;
+        visible: !root.hit-only;
         text: root.text;
         wrap: word-wrap;
         overflow: elide;
@@ -211,15 +226,6 @@ component FitTitle inherits Rectangle {
         color: #ffffff;
     }
     line := Text { visible: false; text: root.text; font-family: App.headline-font; font-weight: 700; font-size: root.size; }
-    // Кликабельна только сама надпись, а не пустое место вокруг.
-    if root.link: TouchArea {
-        width: min(w, line.preferred-width);
-        height: min(h, shown.preferred-height);
-        x: (w - self.width) / 2;
-        y: (h - self.height) / 2;
-        mouse-cursor: MouseCursor.pointer;
-        clicked => { root.clicked(); }
-    }
 }
 
 // Пункт меню волны (`VibeContextButton_menuItem`): поля 8 сверху и снизу, 12 по бокам, значок 20,
@@ -243,7 +249,7 @@ component VibeMenuItem inherits Rectangle {
             alignment: center;
             Icon { source: root.icon; size: Theme.icon-size-xxs; colorize: root.ink; }
         }
-        Text {
+        Label {
             text: root.text;
             vertical-alignment: center;
             font-size: Theme.font-size-label-m;
@@ -313,7 +319,7 @@ component ContextPill inherits Rectangle {
         border-radius: 24px;
         background: pill-ta.pressed ? #00000099 : pill-ta.has-hover ? #00000066 : #0000004d;
         animate background { duration: App.motion ? Theme.duration-transition : 0ms; }
-        label := Text {
+        label := Label {
             x: 24px;
             width: parent.width - 48px - root.arrow;
             text: root.text;
@@ -374,7 +380,7 @@ component TuneChip inherits Rectangle {
             radius: 12px;
             source: root.option.image;
         }
-        Text {
+        Label {
             text: root.option.name;
             vertical-alignment: center;
             overflow: elide;
@@ -408,7 +414,7 @@ component TunePill inherits Rectangle {
             source: @image-url("../icons/tune.svg");
             colorize: #ffffffe6;
         }
-        Text {
+        Label {
             text: T.t("Настроить");
             vertical-alignment: center;
             font-size: Theme.font-size-label-m;
@@ -448,16 +454,17 @@ component WaveTune inherits Rectangle {
     drop-shadow-offset-y: 1px;
     drop-shadow-color: #0000007a;
     TouchArea { }
-    Text {
+    Label {
         x: root.pad;
         y: 20px;
         text: T.t("Настроить Мою волну");
-        font-family: "YS Music Headline";
+        font-family: App.headline-font;
         font-size: Theme.font-size-headline-xs;
         font-weight: 700;
         color: Theme.controls-color-primary-text-enabled-variant;
     }
     flick := Flickable {
+        mouse-drag-pan-enabled: false;
         y: 64px;
         height: root.height - 64px;
         content-height: root.groups-h + 4px;
@@ -466,7 +473,7 @@ component WaveTune inherits Rectangle {
             y: root.rows-before(g);
             width: root.width - 2 * root.pad;
             height: root.group-h(g);
-            Text {
+            Label {
                 x: 0;
                 y: 0;
                 width: parent.width;
@@ -485,6 +492,7 @@ component WaveTune inherits Rectangle {
         }
     }
     if flick.content-height > flick.height: ScrollBar {
+        remember: false;
         y: flick.y;
         height: flick.height;
         content-y <=> flick.content-y;
@@ -504,7 +512,8 @@ export component WavePage inherits Rectangle {
     property <length> text-w: root.width - text-x - 48px;
     property <length> cx: text-x + text-w / 2;
     property <length> blob: root.width * 0.6 * 1.107;
-    property <bool> paused: App.has-track && App.playback-paused;
+    // Пока грузится следующий трек, волна не на паузе (#287).
+    property <bool> paused: App.has-track && !App.playing && (App.user-paused || !App.loading);
     property <length> title-y: App.wave-context ? 84px : 98px;
     // Высота окна и сдвиги по замерам оригинала при 700–1100: плеер прижат к низу (H − 248),
     // заголовок и пятно — к середине; ниже 800 отступы меньше.
@@ -629,7 +638,7 @@ export component WavePage inherits Rectangle {
     }
 
     // Источник: «Моя волна» — просто подпись; волна по треку, исполнителю или вайбу — «челка» со сбросом.
-    if App.has-track && !App.wave-context: Text {
+    if App.has-track && !App.wave-context: Label {
         x: text-x;
         y: 38px;
         width: text-w;
@@ -654,7 +663,7 @@ export component WavePage inherits Rectangle {
             font-size: 103px / App.ui-scale;
             font-weight: 700;
         }
-        title := Text {
+        title := Label {
             width: parent.width;
             text: title-metrics.text;
             horizontal-alignment: center;
@@ -673,19 +682,22 @@ export component WavePage inherits Rectangle {
         key: meta-fade.key + (App.cutout.width > 0 ? "\n+" : "");
     }
 
-    // Исполнитель крупно: клик открывает его страницу.
+    // С фото: середина полосы 64 px, текст в две строки свисает за неё, как в оригинале.
+    property <length> artists-h: with-cutout ? 2 * 64px * 1.25 : 382px + dp - title-y;
+    property <length> artists-y: with-cutout ? meta-top + 16px + 32px - artists-h / 2 : title-y;
+
+    // Исполнитель крупно: клик открывает его страницу, а у нескольких — меню с выбором.
     if App.has-track && !paused: FitTitle {
         x: text-x;
-        // С фото: середина полосы 64 px, текст в две строки свисает за неё, как в оригинале.
-        y: with-cutout ? meta-top + 16px + 32px - self.height / 2 : title-y;
+        y: artists-y;
         width: text-w;
-        height: with-cutout ? 2 * 64px * 1.25 : 382px + dp - title-y;
+        height: artists-h;
         compact: with-cutout;
         text: App.artists;
         opacity: meta-fade.k;
         longest: App.artists-longest;
-        link: App.artist-list.length > 0;
-        clicked => { App.open-current-artist(0); }
+        link: App.artist-list.length > 0 && !with-cutout;
+        clicked(x, y) => { App.open-current-artists(x, y); }
     }
 
     // Фото рисуется поверх надписи (в оригинале блок идёт после неё), под курсором растёт
@@ -712,6 +724,20 @@ export component WavePage inherits Rectangle {
             mouse-cursor: MouseCursor.pointer;
             clicked => { App.open-current-artist(0); }
         }
+    }
+
+    // Фото лежит поверх надписи, а клик по самой надписи всё равно открывает выбор исполнителя.
+    if with-cutout && App.artist-list.length > 0: FitTitle {
+        x: text-x;
+        y: artists-y;
+        width: text-w;
+        height: artists-h;
+        compact: true;
+        hit-only: true;
+        text: App.artists;
+        longest: App.artists-longest;
+        link: true;
+        clicked(x, y) => { App.open-current-artists(x, y); }
     }
 
     // Обложка открывает альбом трека, а не плеер на весь экран.
@@ -773,7 +799,7 @@ export component WavePage inherits Rectangle {
                     background: #ffffff14;
                 }
             }
-            Text {
+            Label {
                 width: parent.width - 52px;
                 text: App.title;
                 opacity: meta-fade.k;
@@ -810,7 +836,7 @@ export component WavePage inherits Rectangle {
                 height: 24px;
                 border-radius: 12px;
                 background: #000000b3;
-                tip := Text {
+                tip := Label {
                     text: App.format-time(at * App.duration) + " / " + App.format-time(App.duration);
                     font-size: Theme.font-size-label-xs;
                     font-weight: 500;
@@ -822,7 +848,7 @@ export component WavePage inherits Rectangle {
         more := GlassButton {
             y: 8px;
             icon: Icons.more;
-            clicked => { App.open-track-menu(self.absolute-position.x + self.width / 2, self.absolute-position.y); }
+            clicked => { App.open-vibe-menu(self.absolute-position.x + self.width / 2, self.absolute-position.y); }
         }
     }
 
@@ -868,7 +894,7 @@ export component WavePage inherits Rectangle {
         height: 26px;
         border-radius: 16px;
         background: #ffffff14;
-        ver := Text {
+        ver := Label {
             text: App.version;
             font-size: Theme.font-size-label-s;
             font-weight: 500;

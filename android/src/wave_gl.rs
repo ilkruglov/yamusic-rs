@@ -2,7 +2,7 @@
 //! Картинка размытая, поэтому считается в текстуре втрое меньше экрана и растягивается:
 //! пикселей в 9 раз меньше, а на глаз разницы нет. Оригинал считает каждый пиксель экрана.
 
-use crate::api::Mood;
+use yamusic_core::api::Mood;
 use crate::mood::{self, Palette};
 use glow::HasContext;
 use std::time::Instant;

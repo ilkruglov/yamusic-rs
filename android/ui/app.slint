@@ -1,12 +1,12 @@
 // Фон «Моей волны» рисует OpenGL под прозрачным окном.
 
-import { Icons, WheelCard, Row, ArtistCard, Now, Cover, T } from "common.slint";
+import { Icons, WheelCard, Row, ArtistCard, DeviceRow, Now, Cover, T } from "common.slint";
 import { Player } from "player.slint";
-import { MenuSheet, QualitySheet, TimerSheet, TrackSheet, PickSheet, ArtistsSheet, AboutSheet, SortSheet } from "sheets.slint";
+import { MenuSheet, QualitySheet, DevicesSheet, TimerSheet, TrackSheet, PickSheet, ArtistsSheet, AboutSheet, SortSheet } from "sheets.slint";
 import { Prof, ProfileScreens, AboutPage, LogoutSheet } from "profile.slint";
 import { Pages, PageView, MiniPlayer, PCard, PRow, PBlock, PPage } from "pages.slint";
 
-export { Icons, WheelCard, Row, ArtistCard, Now, Pages, PCard, PRow, PBlock, PPage, Prof, T }
+export { Icons, WheelCard, Row, ArtistCard, DeviceRow, Now, Pages, PCard, PRow, PBlock, PPage, Prof, T }
 
 component TabIcon inherits Rectangle {
     in property <image> icon;
@@ -14,10 +14,13 @@ component TabIcon inherits Rectangle {
     in property <color> tint;
     in property <bool> rail;
     in property <bool> selected;
+    // На телефоне ячейка шире иконки: четверть панели и все 64 dp (#324).
+    in property <length> cell-width: 48px;
+    in property <length> cell-height: 48px;
     callback clicked();
 
-    width: root.rail ? 80px : 48px;
-    height: root.rail ? 60px : 48px;
+    width: root.rail ? 80px : root.cell-width;
+    height: root.rail ? 60px : root.cell-height;
     accessible-role: button;
     accessible-label: root.label;
     accessible-action-default => { root.clicked(); }
@@ -187,6 +190,10 @@ export component App inherits EdgeSwipeGuard {
     // Лёжа на планшете заголовок волны в левой колонке, и пятно встаёт над ним, а не посреди экрана.
     // Пятно движется только на экране волны: под страницами и плеером его не видно.
     out property <bool> wave-moving: Prof.wave-motion && root.logged-in && !Pages.shown && !player.open;
+    // Светлый фон под системными панелями только у страниц: волна, плеер и вход тёмные.
+    out property <bool> light-bars: !T.dark && root.logged-in && Pages.shown && !player.open && !Pages.viewer-open;
+    callback light-bars-changed(bool);
+    changed light-bars => { root.light-bars-changed(self.light-bars); }
     out property <length> wave-shift: root.wide-wave ? root.rail-width + min(600px, (root.width - root.rail-width) * 0.52) / 2 - root.width / 2 : 0px;
     property <length> rail-width: root.rail ? 88px : 0px;
     // Вкладки 64 dp и системная навигация под ними: полоска жестов или три кнопки (#96).
@@ -226,6 +233,8 @@ export component App inherits EdgeSwipeGuard {
 
     if root.logged-in: wave := Rectangle {
         x: root.rail-width;
+        // Элемент без y Slint ставит по центру родителя (#256).
+        y: 0;
         width: root.width - self.x;
         height: root.height - root.nav-height;
         visible: !Pages.shown;
@@ -431,23 +440,22 @@ export component App inherits EdgeSwipeGuard {
                     }
                 }
                 // Плашку листают вбок, как обложку в плеере: влево следующий трек, вправо предыдущий.
-                plate-swipe := SwipeGestureHandler {
-                    property <length> shift: self.swiping ? self.current-position.x - self.pressed-position.x : 0px;
-                    enabled: Now.has-track;
-                    handle-swipe-left: true;
-                    handle-swipe-right: true;
-                    swiped => {
-                        if self.current-position.x - self.pressed-position.x < -60px {
-                            Now.next();
-                        } else if self.current-position.x - self.pressed-position.x > 60px {
-                            Now.prev();
+                // Сдвиг считает сама TouchArea: из SwipeGestureHandler касание доходило до неё тапом (#241).
+                plate-swipe := TouchArea {
+                    property <length> shift: self.pressed && Now.has-track ? self.mouse-x - self.pressed-x : 0px;
+                    property <bool> swiping: self.pressed;
+                    pointer-event(e) => {
+                        if e.kind == PointerEventKind.up && Now.has-track {
+                            if self.mouse-x - self.pressed-x < -60px {
+                                Now.next();
+                            } else if self.mouse-x - self.pressed-x > 60px {
+                                Now.prev();
+                            }
                         }
                     }
-                    TouchArea {
-                        clicked => {
-                            if Now.has-track {
-                                player.open = true;
-                            }
+                    clicked => {
+                        if Now.has-track && abs(self.mouse-x - self.pressed-x) <= 60px {
+                            player.open = true;
                         }
                     }
                 }
@@ -662,14 +670,22 @@ export component App inherits EdgeSwipeGuard {
             width: 1px;
             background: Pages.shown ? T.line : #ffffff1a;
         }
+        // Полоса жестов под вкладками только забирает касание, вкладку не переключает.
+        if !root.rail: TouchArea {
+            y: 64px;
+            width: parent.width;
+            height: max(0px, parent.height - 64px);
+        }
         for item[i] in [
             { icon: root.icons.tab-wave, label: "Моя волна" },
             { icon: root.icons.tab-home, label: "Обзор" },
             { icon: root.icons.tab-concerts, label: "Концерты" },
             { icon: root.icons.tab-collection, label: "Коллекция" }
         ]: TabIcon {
-            x: root.rail ? (nav.width - self.width) / 2 : (nav.width / 4) * (i + 0.5) - self.width / 2;
-            y: root.rail ? (nav.height - 4 * self.height) / 2 + i * self.height : 8px;
+            x: root.rail ? (nav.width - self.width) / 2 : (nav.width / 4) * i;
+            y: root.rail ? (nav.height - 4 * self.height) / 2 + i * self.height : 0px;
+            cell-width: nav.width / 4;
+            cell-height: 64px;
             icon: item.icon;
             label: item.label;
             rail: root.rail;
@@ -698,8 +714,13 @@ export component App inherits EdgeSwipeGuard {
             dragging: player-swipe.swiping;
             drag: player-swipe.swiping ? max(0px, player-swipe.current-position.y - player-swipe.pressed-position.y) : 0px;
             open-menu => { menu.open = true; }
+            open-pick => { Pages.pick-current(); }
             open-timer => { timer.open = true; }
             open-quality => { quality.open = true; }
+            open-devices => {
+                devices.open = true;
+                Now.load-devices();
+            }
         }
     }
     menu := MenuSheet {
@@ -709,7 +730,6 @@ export component App inherits EdgeSwipeGuard {
             Now.lyrics-mode = true;
             player.lyrics-full = true;
         }
-        playlists => { player.show-playlists(); }
     }
     TrackSheet {
         width: root.width;
@@ -732,6 +752,10 @@ export component App inherits EdgeSwipeGuard {
         height: root.height;
     }
     quality := QualitySheet {
+        width: root.width;
+        height: root.height;
+    }
+    devices := DevicesSheet {
         width: root.width;
         height: root.height;
     }
@@ -778,6 +802,12 @@ export component App inherits EdgeSwipeGuard {
                 Prof.logout-open = false;
             } else if Prof.about-open {
                 Prof.about-open = false;
+            } else if Pages.sort-open {
+                Pages.sort-open = false;
+            } else if Pages.about-open {
+                Pages.about-open = false;
+            } else if Pages.artists-open {
+                Pages.artists-open = false;
             } else if Pages.pick-open {
                 Pages.pick-open = false;
             } else if Pages.menu-open {
@@ -788,6 +818,8 @@ export component App inherits EdgeSwipeGuard {
                 menu.open = false;
             } else if quality.open {
                 quality.open = false;
+            } else if devices.open {
+                devices.open = false;
             } else if timer.open {
                 timer.open = false;
             } else if player.lyrics-full {

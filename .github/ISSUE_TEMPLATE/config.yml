@@ -1,5 +1,11 @@
-blank_issues_enabled: true
+blank_issues_enabled: false
 contact_links:
+  - name: Вопрос
+    url: https://github.com/SpolzerMod/yamusic-rs/discussions/categories/q-a
+    about: Как что-то сделать, где что лежит, почему так задумано — в обсуждения.
   - name: Уязвимость
     url: https://github.com/SpolzerMod/yamusic-rs/security/advisories/new
-    about: Проблемы с безопасностью токена или обновлений — сюда, не в публичный issue.
+    about: Токен, обновления, чужой код — сюда, не в публичный issue.
+  - name: Подписка, оплата, аккаунт
+    url: https://yandex.ru/support/music/
+    about: Яндекс к RS отношения не имеет, с такими вопросами — в поддержку Яндекс Музыки.

@@ -1,0 +1,1 @@
+Unofficial Yandex Music client in Rust: same interface, 12 MB APK

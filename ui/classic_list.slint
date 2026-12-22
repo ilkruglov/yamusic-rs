@@ -1,0 +1,331 @@
+// Классические «Треки», альбом, плейлист и подкаст: шапка 384, сжимается до 170, и строки треков.
+
+import { Cover, ScrollBar, Shimmer } from "widgets.slint";
+import { App, T } from "state.slint";
+import { Classic, ClassicLabel, CIcons, PageTitle, HeaderButton, CommandButton, BlurredCover } from "classic_base.slint";
+import { ClassicTrack, ClassicColumns } from "classic_rows.slint";
+
+// Тёмная шапка с размытой обложкой. Содержимое уезжает в полтора раза быстрее прокрутки.
+export component ClassicHeader inherits Rectangle {
+    in property <image> source;
+    in property <length> scroll;
+    in property <length> full: 384px;
+    in property <length> least: 170px;
+    out property <bool> small: scroll >= 164px;
+    out property <float> fade: max(0, min(1, (170px - scroll) / 6px));
+    height: max(least, full - max(0px, scroll));
+    clip: true;
+    BlurredCover {
+        y: 0;
+        height: root.full;
+        source: root.source;
+    }
+    @children
+}
+
+export component ClassicList inherits Rectangle {
+    property <bool> plain: (Classic.tracks-page && App.list-kind == "likes") || App.list-kind == "plain" || App.list-kind == "dislikes" || App.list-kind == "artist";
+    property <bool> album: App.list-kind == "album";
+    property <bool> likes: App.list-kind == "likes";
+    property <length> content-w: min(1280px, self.width - 64px);
+    // Справа у оригинала полоса прокрутки, содержимое по центру вместе с ней.
+    property <length> left: round((self.width - content-w) / 2 / 1px) * 1px;
+    property <length> row-h: album ? 45.6px : 60px;
+    property <length> rows-y: plain ? 299px : 453.6px;
+    property <length> scroll: -flick.content-y;
+    property <string> title: App.list-title;
+    // У своего плейлиста в list-desc бывает приглашение «Добавить описание».
+    property <string> desc: App.list-own ? App.list-desc-raw : App.list-desc;
+    property <string> caption: App.list-kind-label;
+    changed title => { flick.content-y = 0; }
+    changed plain => { flick.content-y = 0; }
+
+    flick := Flickable {
+        mouse-drag-pan-enabled: false;
+        width: root.width;
+        height: root.height;
+        content-height: root.rows-y + (App.list-count + App.list-disks.length) * root.row-h + 32px;
+        property <int> first: max(0, floor((-self.content-y - root.rows-y) / root.row-h) - App.list-disks.length);
+        property <int> capacity: ceil(self.height / root.row-h) + 2 + App.list-disks.length;
+        init => { App.list-viewport(first, capacity); }
+        changed first => { App.list-viewport(first, capacity); }
+        changed capacity => { App.list-viewport(first, capacity); }
+
+        if root.plain: PageTitle {
+            x: root.left;
+            y: 121.6px;
+            width: root.content-w - 100px;
+            text: root.likes ? T.t("Треки") : App.list-title;
+        }
+        if root.plain: ClassicColumns {
+            x: root.left;
+            y: 262px;
+            width: root.content-w;
+        }
+        if App.list-loading: Rectangle {
+            x: root.left;
+            y: root.rows-y;
+            width: root.content-w;
+            height: 8 * root.row-h;
+            for i in 8: Shimmer {
+                x: 1px;
+                y: i * root.row-h + (root.row-h - self.height) / 2;
+                width: root.album ? 40px : 48px;
+                height: root.album ? 20px : 48px;
+                border-radius: 4px;
+            }
+        }
+        for k in App.tracks.length: ClassicTrack {
+            property <int> i: App.list-first + k;
+            property <string> track-id: App.tracks[k].id;
+            x: root.left;
+            y: root.rows-y + (self.i + App.tracks[k].shift) * root.row-h;
+            width: root.content-w;
+            height: root.row-h;
+            item: App.tracks[k];
+            index: self.i;
+            block: "list";
+            numbered: root.album;
+            number: App.list-podcast ? App.list-count - self.i : App.tracks[k].num > 0 ? App.tracks[k].num : self.i + 1;
+            current: self.i == App.list-current;
+            play => { App.play-list(self.i); }
+            like => { App.like-track(self.i); }
+        }
+        for d in App.list-disks: ClassicLabel {
+            x: root.left + 14px;
+            y: root.rows-y + d.slot * root.row-h;
+            height: root.row-h;
+            text: d.text;
+            vertical-alignment: center;
+            font-family: Classic.font;
+            font-size: 16px;
+            font-weight: 600;
+            color: Classic.fg;
+        }
+    }
+
+    // Прокрученные строки уходят под строку поиска.
+    if root.plain && root.scroll > 0: Rectangle {
+        y: 0;
+        height: Classic.top;
+        background: Classic.page-bg;
+    }
+
+    if !root.plain: Rectangle {
+        y: head.height;
+        height: 69.6px;
+        background: Classic.page-bg;
+        ClassicColumns {
+            x: root.left;
+            y: 38.5px;
+            width: root.content-w;
+            numbered: root.album;
+            title-x: root.album ? 50px : 66px;
+        }
+    }
+    head := ClassicHeader {
+        visible: !root.plain;
+        y: 0;
+        width: root.width;
+        source: App.list-cover;
+        scroll: root.scroll;
+
+        if !head.small || head.fade > 0: Rectangle {
+            x: root.left;
+            y: -1.5 * max(0px, root.scroll);
+            width: root.content-w;
+            height: 384px;
+            opacity: head.fade;
+            Rectangle {
+                x: 0;
+                y: 132px;
+                width: 216px;
+                height: 216px;
+                border-radius: 8px;
+                background: #222222;
+                drop-shadow-blur: 20px;
+                drop-shadow-offset-y: 4px;
+                drop-shadow-color: #00000080;
+                Cover {
+                    width: 216px;
+                    height: 216px;
+                    radius: 8px;
+                    source: App.list-cover;
+                }
+            }
+            VerticalLayout {
+                x: 238px;
+                y: 0;
+                width: parent.width - 238px;
+                height: 348px;
+                alignment: end;
+                ClassicLabel {
+                    text: root.caption.to-uppercase();
+                    font-family: Classic.font;
+                    font-size: 12px;
+                    letter-spacing: 1.2px;
+                    color: #ffffff9a;
+                }
+                PageTitle {
+                    text: App.list-title;
+                    color: #ffffff;
+                }
+                if App.list-title != "" && (!root.album || !App.list-podcast): HorizontalLayout {
+                    height: 19px;
+                    alignment: start;
+                    if root.album || App.list-owner != "": ClassicLabel {
+                        text: root.album ? T.t("Исполнитель:") + "  " : T.t("Составитель:") + "  ";
+                        font-family: Classic.font;
+                        font-size: 14px;
+                        color: #ffffff9a;
+                    }
+                    if root.album: HorizontalLayout {
+                        for name[i] in App.list-artists: ClassicLabel {
+                            text: name + (i < App.list-artists.length - 1 ? ", " : "");
+                            font-family: Classic.font;
+                            font-size: 14px;
+                            color: self.has-hover ? #ffffff9a : #ffffff;
+                            clicked => { App.list-open-artist(i); }
+                        }
+                    }
+                    ClassicLabel {
+                        text: root.album ? (App.list-year != "" ? " · " + App.list-year : "")
+                            : App.list-owner != "" ? App.list-owner + "  ·  " + App.list-total : App.list-total;
+                        font-family: Classic.font;
+                        font-size: 14px;
+                        color: #ffffff;
+                    }
+                }
+                if root.desc != "": Rectangle {
+                    height: 6px + desc.height;
+                    desc := ClassicLabel {
+                        x: 0;
+                        y: 6px;
+                        width: min(550px, parent.width);
+                        height: min(56px, self.preferred-height);
+                        text: root.desc;
+                        wrap: word-wrap;
+                        overflow: elide;
+                        font-size: 14px;
+                        color: #ffffff;
+                    }
+                }
+                HorizontalLayout {
+                    padding-top: 20px;
+                    spacing: 12px;
+                    alignment: start;
+                    if root.album: HeaderButton {
+                        primary: true;
+                        over: true;
+                        icon: App.list-source && App.playing ? CIcons.pause18 : CIcons.play18;
+                        text: T.t("Слушать");
+                        clicked => { App.play-header(); }
+                    }
+                    if !root.album: HeaderButton {
+                        primary: true;
+                        over: true;
+                        least: 150px;
+                        icon: App.list-source && App.playing ? CIcons.pause18 : CIcons.play18;
+                        text: T.t("Перемешать");
+                        clicked => { App.shuffle-header(); }
+                    }
+                    if !root.likes && !App.list-own: HeaderButton {
+                        over: true;
+                        icon: App.list-liked ? CIcons.liked : CIcons.like;
+                        icon-ink: App.list-liked ? Classic.liked : self.ink;
+                        text: T.t("Нравится");
+                        clicked => { App.list-like(); }
+                    }
+                    HeaderButton {
+                        over: true;
+                        least: 105px;
+                        icon: CIcons.download;
+                        text: T.t("Скачать");
+                        clicked => { App.list-download(); }
+                    }
+                    menu := HeaderButton {
+                        over: true;
+                        icon: CIcons.more;
+                        clicked => { App.open-list-menu(menu.absolute-position.x, menu.absolute-position.y + 48px); }
+                    }
+                }
+            }
+        }
+        if head.small: Rectangle {
+            x: root.left;
+            y: 80px;
+            width: root.content-w;
+            height: 90px;
+            opacity: 1 - head.fade;
+            Cover {
+                x: 0;
+                width: 48px;
+                height: 48px;
+                radius: 4px;
+                source: App.list-cover;
+            }
+            ClassicLabel {
+                x: 60px;
+                width: parent.width - 60px - buttons.width - 20px;
+                text: App.list-title;
+                overflow: elide;
+                vertical-alignment: center;
+                font-family: Classic.font;
+                font-size: 37px;
+                font-weight: 700;
+                color: #ffffff;
+            }
+            buttons := HorizontalLayout {
+                x: parent.width - self.width;
+                width: self.preferred-width;
+                y: 25px;
+                height: 40px;
+                spacing: 12px;
+                HeaderButton {
+                    primary: true;
+                    over: true;
+                    least: root.album ? 120px : 150px;
+                    icon: App.list-source && App.playing ? CIcons.pause18 : CIcons.play18;
+                    text: root.album ? T.t("Слушать") : T.t("Перемешать");
+                    clicked => {
+                        if root.album {
+                            App.play-header();
+                        } else {
+                            App.shuffle-header();
+                        }
+                    }
+                }
+                if !root.likes && !App.list-own: HeaderButton {
+                    over: true;
+                    icon: App.list-liked ? CIcons.liked : CIcons.like;
+                    icon-ink: App.list-liked ? Classic.liked : self.ink;
+                    text: root.content-w > 900px ? T.t("Нравится") : "";
+                    clicked => { App.list-like(); }
+                }
+                HeaderButton {
+                    over: true;
+                    icon: CIcons.download;
+                    text: root.content-w > 900px ? T.t("Скачать") : "";
+                    clicked => { App.list-download(); }
+                }
+                small-menu := HeaderButton {
+                    over: true;
+                    icon: CIcons.more;
+                    clicked => { App.open-list-menu(small-menu.absolute-position.x, small-menu.absolute-position.y + 48px); }
+                }
+            }
+        }
+    }
+    if root.plain && root.scroll < 40px: CommandButton {
+        x: root.left + root.content-w - 36px;
+        y: 152px - root.scroll;
+        icon: CIcons.refresh;
+        clicked => { App.refresh-page(); }
+    }
+    ScrollBar {
+        y: root.plain ? Classic.top : head.height;
+        height: root.height - self.y;
+        content-y <=> flick.content-y;
+        content-height: flick.content-height - self.y;
+    }
+}

@@ -1,6 +1,6 @@
 [package]
 name = "yamusic-rs"
-version = "1.1.11"
+version = "1.2.2"
 edition = "2021"
 rust-version = "1.95"
 license = "GPL-3.0-only"
@@ -8,28 +8,25 @@ description = "Яндекс Музыка RS — неофициальный кл�
 repository = "https://github.com/ilkruglov/yamusic-rs"
 
 [features]
-asio = ["dep:winreg", "dep:cc"]
+asio = ["yamusic-core/asio"]
+
+[workspace]
+members = [".", "crates/core"]
+default-members = [".", "crates/core"]
+exclude = ["android"]
 
 [dependencies]
 tempfile = "3"
+yamusic-core = { path = "crates/core", features = ["socks"] }
 skia-safe = { version = "0.157.0", default-features = false }
 slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-skia", "unstable-fontique-012", "unstable-winit-030"] }
-rodio = { version = "0.20", default-features = false }
-symphonia = { version = "0.5", default-features = false, features = ["mp3", "aac", "isomp4", "flac"] }
-reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls", "gzip", "socks"] }
-tungstenite = { version = "0.26", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"] }
-serde = { version = "1", features = ["derive"] }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls", "rustls-tls-native-roots", "gzip", "socks"] }
 serde_json = "1"
-md-5 = "0.10"
-hmac = "0.12"
 sha2 = "0.10"
 base64 = "0.22"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
-miniz_oxide = "0.8"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 
-[target.'cfg(windows)'.dependencies]
-winreg = { version = "0.56", optional = true }
 
 [target.'cfg(windows)'.dependencies.windows-sys]
 version = "0.59"
@@ -74,7 +71,7 @@ features = [
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix = { version = "1", features = ["fs"] }
-arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
+arboard = { version = "3.7", default-features = false, features = ["wayland-data-control", "image-data"] }
 # MPRIS на zbus 5, как у slint: второй копии zbus в сборке нет. async-io и futures-lite
 # приходят вместе с zbus и нужны для таймера и ожидания двух задач без tokio.
 mpris-server = "0.10"
@@ -82,10 +79,17 @@ async-io = "2"
 futures-lite = "2"
 # Токен в связке ключей (GNOME Keyring, KWallet) через тот же zbus.
 secret-service = { version = "5.2", default-features = false, features = ["rt-async-io-crypto-rust"] }
+# Системный трей StatusNotifierItem через тот же zbus 5 + async-io, без GTK.
+ksni = { version = "0.3", default-features = false, features = ["async-io", "blocking"] }
 
 [build-dependencies]
-cc = { version = "1", optional = true }
 slint-build = "1.19"
+
+# Slint 1.19.1 с выделяемым текстом: вес шрифта, многоточие и клик у StyledText (vendor/README.md).
+[patch.crates-io]
+i-slint-core = { path = "vendor/i-slint-core" }
+i-slint-compiler = { path = "vendor/i-slint-compiler" }
+i-slint-renderer-skia = { path = "vendor/i-slint-renderer-skia" }
 
 [profile.release]
 opt-level = 3
@@ -93,6 +97,13 @@ lto = true
 codegen-units = 1
 strip = true
 panic = "abort"
+
+[profile.fast]
+inherits = "release"
+lto = "off"
+opt-level = 1
+codegen-units = 64
+incremental = true
 
 # Пакет для Debian и Ubuntu: `cargo deb` (cargo install cargo-deb).
 # X11, Wayland и xkbcommon winit открывает сам во время работы, dpkg-shlibdeps их не видит.

@@ -1,7 +1,7 @@
 // Главное окно: своя рамка, навбар, страницы, нижний плеер и всплывающие слои поверх.
 
 import { Theme } from "theme.slint";
-import { Icons, Icon, IconButton, CircleButton, PillButton, Cover, Shimmer, Fade, TipLayer } from "widgets.slint";
+import { Icons, Icon, IconButton, CircleButton, PillButton, Cover, Shimmer, Fade, TipLayer, Label } from "widgets.slint";
 import { Navbar } from "navbar.slint";
 import { PlayerBar, MiniPlayer } from "playerbar.slint";
 import { ListPage } from "list.slint";
@@ -14,14 +14,25 @@ import { GridPage } from "grid.slint";
 import { AccountMenu, SettingsPage, LoginScreen } from "account.slint";
 import { FullscreenPlayer } from "fullscreen.slint";
 import { TrackMenu, SoundSettings } from "popups.slint";
-import { ShortcutsModal, OverviewModal, AboutModal } from "modals.slint";
+import { ShortcutsModal, OverviewModal, AboutModal, VibeInviteModal } from "modals.slint";
 import { TrackAboutModal } from "track_about.slint";
 import { TrackCard } from "track_card.slint";
-import { T, App, Page, TrackItem, PinItem, CardItem, TopArtistItem, WheelEntry, ChartRow, LyricLine, MenuEntry, InfoLine, PlaylistCardAction, PlaylistCardState } from "state.slint";
+import { T, App, Dialogs } from "state.slint";
+import { Page, PickItem, TrackItem, PinItem, CardItem, TopArtistItem, WheelEntry, ChartRow, LyricLine, MenuEntry, MenuIcon, InfoLine, PlaylistCardAction, PlaylistCardState } from "models.slint";
 import { LandingPage, ChartPage } from "landing.slint";
 import { HistoryPage } from "history.slint";
+import { Classic, ClassicComboPopup } from "classic_base.slint";
+import { ClassicShell, ClassicPlayer, ClassicSearchBar, ClassicSuggest, ClassicVolume } from "classic.slint";
+import { ClassicBigPlayer, ClassicMenu } from "classic_player.slint";
+import { ClassicSettings, ClassicProfile } from "classic_settings.slint";
+import { ClassicLyrics, ClassicPicker, ClassicPrompt, ClassicEqualizer, ClassicHotkeys } from "classic_dialogs.slint";
+import { ClassicMini } from "classic_mini.slint";
+import { ClassicList } from "classic_list.slint";
+import { ClassicRadio, ClassicTune } from "classic_radio.slint";
+import { ClassicHome } from "classic_home.slint";
+import { ClassicArtist, ClassicSearch, ClassicItems, ClassicChart, ClassicGrid, ClassicQueue } from "classic_pages.slint";
 
-export { Theme, Icons, App, T, Page, TrackItem, PinItem, CardItem, TopArtistItem, WheelEntry, ChartRow, LyricLine, MenuEntry, InfoLine, PlaylistCardAction, PlaylistCardState }
+export { Theme, Icons, App, Classic, Dialogs, T, Page, PickItem, TrackItem, PinItem, CardItem, TopArtistItem, WheelEntry, ChartRow, LyricLine, MenuEntry, MenuIcon, InfoLine, PlaylistCardAction, PlaylistCardState }
 
 component CaptionButton inherits Rectangle {
     in property <int> kind; // 0 свернуть, 1 развернуть, 2 закрыть, 3 мини-плеер
@@ -31,7 +42,9 @@ component CaptionButton inherits Rectangle {
     height: 32px;
     background: ta.has-hover ? (kind == 2 ? #c42b1c : Theme.controls-color-secondary-default-hovered) : transparent;
     animate background { duration: App.motion ? 150ms : 0ms; }
-    property <brush> ink: ta.has-hover && kind == 2 ? #fff : Theme.controls-color-secondary-on-outline-enabled;
+    // Поверх тёмной шапки знаки белые в обеих темах.
+    in property <bool> over;
+    property <brush> ink: over || (ta.has-hover && kind == 2) ? #fff : Theme.controls-color-secondary-on-outline-enabled;
     if kind == 0: Rectangle {
         width: 10px; height: 1px;
         background: ink;
@@ -74,18 +87,28 @@ component ResizeEdge inherits TouchArea {
 
 export component AppWindow inherits Window {
     title: App.app-name;
-    no-frame: true;
+    // Своя рамка по умолчанию. «Системная рамка» — оформление KDE (и другого окружения)
+    // или стандартное окно Windows. В мини-плеере рамка всегда своя.
+    property <bool> own-frame: !App.system-frame || App.mini;
+    no-frame: own-frame;
     always-on-top: App.mini;
     preferred-width: 1280px;
     preferred-height: 800px;
-    min-width: App.mini ? 320px : 960px;
-    min-height: App.mini ? 88px : 640px;
+    min-width: App.mini ? (App.classic ? 150px : 320px) : 960px;
+    min-height: App.mini ? (App.classic ? 150px : 88px) : 640px;
+    // Мини-режим классики не больше 500; 32000 — без предела (у X11 он 32767).
+    max-width: App.mini && App.classic ? 500px : 32000px;
+    max-height: App.mini && App.classic ? 500px : 32000px;
     default-font-family: App.text-font;
     default-font-size: 16px;
     background: Theme.background-color-primary-enabled-basic;
 
-    property <bool> new-vibe: App.page == Page.wave;
+    property <bool> new-vibe: App.page == Page.wave && !App.classic;
     changed width => { App.window-resized(); }
+    property <Page> shown-page: App.page;
+    property <string> shown-list: App.list-title + App.ar-name;
+    changed shown-page => { if App.classic { Classic.close-pages(); } }
+    changed shown-list => { if App.classic { Classic.close-pages(); } }
     property <length> pad: 8px;
     property <length> top: 32px;
     // 204 или 72 в свёрнутом виде, переход 150 мс, как у оригинала.
@@ -95,7 +118,17 @@ export component AppWindow inherits Window {
     property <length> pad-r: 12px;
     property <length> bar-h: new-vibe ? 0px : 80px;
     property <length> bar-y: root.height - pad-r - bar-h;
-    property <length> sound-bottom: bar-h > 0 ? bar-y - gap - 16px : root.height - 16px;
+    property <length> sound-bottom: App.classic ? root.height - Classic.player-h - 8px
+        : bar-h > 0 ? bar-y - gap - 16px : root.height - 16px;
+    // Классический интерфейс: меню 252 (свёрнутое 48), под заголовком 32 строка поиска 48.
+    property <length> classic-pane: App.nav-collapsed ? Classic.pane-compact : Classic.pane-wide;
+    // Страницы с шапкой начинаются от верха окна, строка поиска лежит поверх них.
+    property <bool> classic-header: App.page == Page.list || App.page == Page.artist || App.page == Page.chart;
+    property <bool> classic-over: App.classic && (App.fullscreen
+        || (classic-header && !Classic.page-open && !(App.page == Page.list && classic-plain)));
+    // Списки без шапки: те же, что в ClassicList.
+    property <bool> classic-plain: (Classic.tracks-page && App.list-kind == "likes") || App.list-kind == "plain" || App.list-kind == "dislikes" || App.list-kind == "artist";
+    property <length> classic-top: classic-header ? 0px : Classic.top;
 
     // Фон «Моей волны»: 16 ступеней палитры трека справа налево, как у оригинала.
     // На паузе все ступени чёрные: сплошная заливка вместо градиента на всё окно.
@@ -108,7 +141,14 @@ export component AppWindow inherits Window {
             App.vibe-stops[12] 54%, App.vibe-stops[13] 60%, App.vibe-stops[14] 67%, App.vibe-stops[15] 75%);
     }
 
-    navbar := Navbar {
+    if App.classic: ClassicShell {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+    }
+
+    if !App.classic: Navbar {
         x: pad;
         y: top - 16px;
         width: navbar-w;
@@ -121,20 +161,25 @@ export component AppWindow inherits Window {
     animate fullscreen-progress { duration: App.motion && App.fullscreen ? 220ms : 0ms; easing: ease-out; }
     content := Rectangle {
         visible: !App.fullscreen || root.fullscreen-progress < 1;
-        x: pad + navbar-w + gap;
-        y: new-vibe ? 20px : top;
-        width: parent.width - self.x - pad-r;
-        height: new-vibe ? parent.height - 20px : parent.height - top - pad-r - (bar-h > 0 ? bar-h + gap : 0px);
-        border-radius: new-vibe ? 0 : Theme.radius-size-xl;
-        border-width: new-vibe ? 0 : 1px;
+        x: App.classic ? classic-pane : pad + navbar-w + gap;
+        y: App.classic ? classic-top : new-vibe ? 20px : top;
+        width: parent.width - self.x - (App.classic ? 0 : pad-r);
+        height: App.classic ? parent.height - self.y - Classic.player-h
+            : new-vibe ? parent.height - 20px : parent.height - top - pad-r - (bar-h > 0 ? bar-h + gap : 0px);
+        border-radius: new-vibe || App.classic ? 0 : Theme.radius-size-xl;
+        border-width: new-vibe || App.classic ? 0 : 1px;
         border-color: Theme.outline-color-primary-disabled;
-        background: new-vibe ? transparent : Theme.background-color-primary-enabled-content;
+        background: new-vibe || App.classic ? transparent : Theme.background-color-primary-enabled-content;
         // На волне пятно выходит за край контента: обрезка дала бы видимую границу.
         clip: !new-vibe;
 
-        if App.page == Page.list: Fade { rise: 8px; ListPage { } }
-        if App.page == Page.collection: Fade { rise: 8px; CollectionPage { } }
-        if App.page == Page.wave: Fade {
+        if App.page == Page.list && App.classic: ClassicList { }
+        if App.page == Page.collection && App.classic: ClassicGrid { kind: Classic.section; }
+        if App.page == Page.artists && App.classic: ClassicGrid { kind: "artists"; }
+        if App.page == Page.list && !App.classic: Fade { rise: 8px; ListPage { } }
+        if App.page == Page.collection && !App.classic: Fade { rise: 8px; CollectionPage { } }
+        if App.page == Page.wave && App.classic: ClassicRadio { }
+        if App.page == Page.wave && !App.classic: Fade {
             rise: 8px;
             WavePage {
                 spill-top: content.y;
@@ -142,15 +187,22 @@ export component AppWindow inherits Window {
                 spill-bottom: root.height - content.y - content.height;
             }
         }
-        if App.page == Page.search: Fade { rise: 8px; SearchPage { } }
-        if App.page == Page.artist: Fade { rise: 8px; ArtistPage { } }
-        if App.page == Page.artists: Fade { rise: 8px; MyArtistsPage { } }
-        if App.page == Page.settings: Fade { rise: 8px; SettingsPage { } }
-        if App.page == Page.grid: Fade { rise: 8px; GridPage { } }
-        if App.page == Page.trends || App.page == Page.concerts || App.page == Page.nonmusic || App.page == Page.landing: Fade { rise: 8px; LandingPage { } }
-        if App.page == Page.chart: Fade { rise: 8px; ChartPage { } }
+        if App.page == Page.search && App.classic: ClassicSearch { window-width: root.width; }
+        if App.page == Page.artist && App.classic: ClassicArtist { window-width: root.width; }
+        if App.page == Page.grid && App.classic && !App.grid-label: ClassicItems { }
+        if App.page == Page.chart && App.classic: ClassicChart { }
+        if App.page == Page.search && !App.classic: Fade { rise: 8px; SearchPage { } }
+        if App.page == Page.artist && !App.classic: Fade { rise: 8px; ArtistPage { } }
+        if App.page == Page.artists && !App.classic: Fade { rise: 8px; MyArtistsPage { } }
+        if App.page == Page.settings && App.classic: ClassicSettings { }
+        if App.page == Page.settings && !App.classic: Fade { rise: 8px; SettingsPage { } }
+        if App.page == Page.grid && (!App.classic || App.grid-label): Fade { rise: 8px; GridPage { } }
+        property <bool> landing: App.page == Page.trends || App.page == Page.concerts || App.page == Page.nonmusic || App.page == Page.landing;
+        if landing && App.classic: ClassicHome { window-width: root.width; }
+        if landing && !App.classic: Fade { rise: 8px; LandingPage { } }
+        if App.page == Page.chart && !App.classic: Fade { rise: 8px; ChartPage { } }
         if App.page == Page.history: Fade { rise: 8px; HistoryPage { } }
-        if App.page != Page.list && App.page != Page.collection && App.page != Page.wave && App.page != Page.search && App.page != Page.artist && App.page != Page.artists && App.page != Page.settings && App.page != Page.grid && App.page != Page.trends && App.page != Page.concerts && App.page != Page.nonmusic && App.page != Page.chart && App.page != Page.history && App.page != Page.landing: Text {
+        if App.page != Page.list && App.page != Page.collection && App.page != Page.wave && App.page != Page.search && App.page != Page.artist && App.page != Page.artists && App.page != Page.settings && App.page != Page.grid && App.page != Page.trends && App.page != Page.concerts && App.page != Page.nonmusic && App.page != Page.chart && App.page != Page.history && App.page != Page.landing: Label {
             text: T.t("Раздел в разработке");
             color: Theme.controls-color-primary-text-enabled;
             font-size: Theme.font-size-headline-xs;
@@ -169,8 +221,46 @@ export component AppWindow inherits Window {
         }
     }
 
+    if App.classic && Classic.profile-open: ClassicProfile {
+        x: classic-pane;
+        y: Classic.top;
+        width: parent.width - self.x;
+        height: parent.height - self.y - Classic.player-h;
+    }
+    if App.classic && App.shortcuts-open: ClassicHotkeys {
+        x: classic-pane;
+        y: Classic.top;
+        width: parent.width - self.x;
+        height: parent.height - self.y - Classic.player-h;
+    }
+    if App.classic && Classic.queue-open: ClassicQueue {
+        x: classic-pane;
+        y: Classic.top;
+        width: parent.width - self.x;
+        height: parent.height - self.y - Classic.player-h;
+    }
+    if App.classic && App.suggest-open: ClassicSuggest {
+        x: classic-pane;
+        y: 0;
+        width: parent.width - self.x;
+        height: parent.height - self.y - Classic.player-h;
+    }
+    if App.classic && Classic.page-open && classic-header: Rectangle {
+        x: classic-pane;
+        y: 0;
+        width: parent.width - self.x;
+        height: Classic.top;
+        background: Classic.page-bg;
+    }
+    if App.classic: ClassicSearchBar {
+        x: classic-pane;
+        y: Classic.hdr;
+        width: parent.width - self.x;
+        over: classic-over && !App.fullscreen && !App.suggest-open;
+    }
+
     // Обложка на всё окно: плашка с отступом 13 поверх контента, картинка по центру, крестик 32.
-    if App.cover-open: Fade {
+    if App.cover-open && !App.classic: Fade {
         x: content.x;
         y: content.y;
         width: content.width;
@@ -197,7 +287,7 @@ export component AppWindow inherits Window {
                 height: parent.side;
                 border-radius: Theme.radius-size-m;
                 clip: true;
-                Image { width: parent.width; height: parent.height; source: App.cover-view; image-fit: cover; }
+                Image { width: parent.width; height: parent.height; source: App.cover-view; image-fit: cover; right-clicked => { App.image-menu(self.source); } }
             }
             Rectangle {
                 x: parent.width - 53px;
@@ -214,12 +304,29 @@ export component AppWindow inherits Window {
         }
     }
 
+    // Карточка трека — там же, где «О треке», но без подложки: страницу под ней можно листать.
+    if App.track-card-open && !App.fullscreen: Fade {
+        x: content.x + content.width - self.width - Theme.spacer-size-m;
+        y: content.y + Theme.spacer-size-m;
+        width: 430px;
+        height: max(0px, content.height - 2 * Theme.spacer-size-m);
+        rise: 8px;
+        TrackCard { height: parent.height; }
+    }
+
     // Клик по странице закрывает панель. Плеер остаётся поверх этой области.
-    if App.eq-open: TouchArea {
+    if App.eq-open && !App.classic: TouchArea {
         clicked => { App.eq-open = false; }
     }
 
-    if bar-h > 0: PlayerBar {
+    if App.classic: ClassicPlayer {
+        x: 0;
+        y: parent.height - Classic.player-h;
+        width: parent.width;
+        height: Classic.player-h;
+    }
+
+    if bar-h > 0 && !App.classic: PlayerBar {
         x: content.x;
         y: bar-y;
         width: content.width;
@@ -232,11 +339,12 @@ export component AppWindow inherits Window {
         opacity: root.fullscreen-progress;
         width: parent.width;
         height: parent.height;
-        FullscreenPlayer { }
+        if App.classic: ClassicBigPlayer { }
+        if !App.classic: FullscreenPlayer { }
     }
 
     // Панель открывается над плеером и растёт вверх при включении эквалайзера.
-    if App.eq-open: Fade {
+    if App.eq-open && !App.classic: Fade {
         x: parent.width - sound.width - 16px;
         y: sound-bottom - sound.height;
         width: sound.width;
@@ -269,28 +377,32 @@ export component AppWindow inherits Window {
         }
     }
 
-    // Карточка трека — там же, где «О треке», но без подложки: страницу под ней можно листать.
-    if App.track-card-open && !App.fullscreen: Fade {
-        x: content.x + content.width - self.width - Theme.spacer-size-m;
-        y: content.y + Theme.spacer-size-m;
-        width: 430px;
-        height: max(0px, content.height - 2 * Theme.spacer-size-m);
-        rise: 8px;
-        TrackCard { height: parent.height; }
-    }
-
     // «Горячие клавиши»: по центру на затемнённой подложке, клик мимо закрывает.
-    if App.shortcuts-open: Rectangle {
+    if App.shortcuts-open && !App.classic: Rectangle {
         background: Theme.background-color-primary-enabled-overlay;
         TouchArea { clicked => { App.shortcuts-open = false; } }
     }
-    if App.shortcuts-open: Fade {
+    if App.shortcuts-open && !App.classic: Fade {
         x: (parent.width - shortcuts.width) / 2;
         y: (parent.height - shortcuts.height) / 2;
         width: shortcuts.width;
         height: shortcuts.height;
         rise: 8px;
         shortcuts := ShortcutsModal { }
+    }
+
+    // «Моя волна на двоих»: по центру на подложке, как «О приложении».
+    if App.vibe-invite-open: Rectangle {
+        background: Theme.background-color-primary-enabled-overlay;
+        TouchArea { clicked => { App.vibe-invite-open = false; } }
+    }
+    if App.vibe-invite-open: Fade {
+        x: (parent.width - vibe-invite.width) / 2;
+        y: (parent.height - vibe-invite.height) / 2;
+        width: vibe-invite.width;
+        height: vibe-invite.height;
+        rise: 8px;
+        vibe-invite := VibeInviteModal { }
     }
 
     // «О приложении»: так же, по центру на подложке (overlayColor «full» у оригинала).
@@ -312,8 +424,42 @@ export component AppWindow inherits Window {
         y: 0;
         width: parent.width;
         height: parent.height;
-        TrackMenu { }
+        if App.classic: ClassicMenu { }
+        if !App.classic: TrackMenu { }
     }
+
+    if App.classic && Classic.volume-open: TouchArea {
+        height: parent.height - Classic.player-h;
+        y: 0;
+        clicked => { Classic.volume-open = false; }
+        ClassicVolume {
+            x: max(0px, parent.width - (App.fullscreen ? 259.2px : 279.2px));
+            y: root.height - (App.fullscreen ? 135.2px : 117.6px);
+        }
+    }
+    if App.classic && App.eq-open: TouchArea {
+        clicked => {
+            Classic.combo-open = false;
+            App.eq-open = false;
+        }
+        ClassicEqualizer {
+            x: max(0px, parent.width - self.width - 8px);
+            y: max(0px, parent.height - self.height - (App.fullscreen ? 88px : 72px));
+        }
+    }
+    if App.classic && Classic.combo-open: ClassicComboPopup { }
+    if App.classic && App.wave-settings-open: TouchArea {
+        clicked => { App.wave-settings-open = false; }
+        ClassicTune {
+            x: max(0px, min(App.fullscreen ? 95px : 55px, parent.width - self.width));
+            y: parent.height - (App.fullscreen ? 98px : Classic.player-h + 4px) - self.height;
+            limit: parent.height - Classic.player-h - 44px;
+        }
+    }
+
+    if App.classic && Dialogs.lyrics-open: ClassicLyrics { }
+    if App.classic && Dialogs.picker-open: ClassicPicker { }
+    if App.classic && Dialogs.prompt != "": ClassicPrompt { }
 
     if App.account-open: Fade {
         x: 0;
@@ -332,8 +478,8 @@ export component AppWindow inherits Window {
     }
 
     // Перетаскивание окна за полосу заголовка.
-    TouchArea {
-        x: App.fullscreen ? 0 : content.x;
+    if own-frame: TouchArea {
+        x: App.classic && (App.can-back || App.fullscreen || Classic.page-open) ? Classic.pane-compact : App.fullscreen || App.classic ? 0px : content.x;
         y: 0;
         width: parent.width - self.x - 4 * 46px;
         height: new-vibe && !App.fullscreen ? 20px : top;
@@ -349,23 +495,29 @@ export component AppWindow inherits Window {
         double-clicked => { App.toggle-maximize(); }
     }
 
-    HorizontalLayout {
-        x: parent.width - 4 * 46px;
+    if own-frame: HorizontalLayout {
+        x: parent.width - (App.classic ? 3 : 4) * 46px;
         y: 0;
         height: 32px;
-        CaptionButton { kind: 3; clicked => { App.toggle-mini(); } }
-        CaptionButton { kind: 0; clicked => { App.minimize(); } }
-        CaptionButton { kind: 1; maximized: App.maximized; clicked => { App.toggle-maximize(); } }
-        CaptionButton { kind: 2; clicked => { App.close(); } }
+        if !App.classic: CaptionButton { kind: 3; clicked => { App.toggle-mini(); } }
+        CaptionButton { kind: 0; over: classic-over; clicked => { App.minimize(); } }
+        CaptionButton { kind: 1; over: classic-over; maximized: App.maximized; clicked => { App.toggle-maximize(); } }
+        CaptionButton { kind: 2; over: classic-over; clicked => { App.close(); } }
+    }
+    if !own-frame && !App.classic: CaptionButton {
+        x: parent.width - 46px;
+        y: 0;
+        kind: 3;
+        clicked => { App.toggle-mini(); }
     }
 
-    if !App.maximized: ResizeEdge { dir: 0; x: 8px; y: 0; width: parent.width - 16px - 4 * 46px; height: 4px; }
-    if !App.maximized: ResizeEdge { dir: 4; x: 8px; y: parent.height - 4px; width: parent.width - 16px; height: 4px; }
-    if !App.maximized: ResizeEdge { dir: 6; x: 0; y: 8px; width: 4px; height: parent.height - 16px; }
-    if !App.maximized: ResizeEdge { dir: 2; x: parent.width - 4px; y: 32px; width: 4px; height: parent.height - 40px; }
-    if !App.maximized: ResizeEdge { dir: 7; x: 0; y: 0; width: 8px; height: 8px; }
-    if !App.maximized: ResizeEdge { dir: 5; x: 0; y: parent.height - 8px; width: 8px; height: 8px; }
-    if !App.maximized: ResizeEdge { dir: 3; x: parent.width - 8px; y: parent.height - 8px; width: 8px; height: 8px; }
+    if own-frame && !App.maximized: ResizeEdge { dir: 0; x: 8px; y: 0; width: parent.width - 16px - 4 * 46px; height: 4px; }
+    if own-frame && !App.maximized: ResizeEdge { dir: 4; x: 8px; y: parent.height - 4px; width: parent.width - 16px; height: 4px; }
+    if own-frame && !App.maximized: ResizeEdge { dir: 6; x: 0; y: 8px; width: 4px; height: parent.height - 16px; }
+    if own-frame && !App.maximized: ResizeEdge { dir: 2; x: parent.width - 4px; y: 32px; width: 4px; height: parent.height - 40px; }
+    if own-frame && !App.maximized: ResizeEdge { dir: 7; x: 0; y: 0; width: 8px; height: 8px; }
+    if own-frame && !App.maximized: ResizeEdge { dir: 5; x: 0; y: parent.height - 8px; width: 8px; height: 8px; }
+    if own-frame && !App.maximized: ResizeEdge { dir: 3; x: parent.width - 8px; y: parent.height - 8px; width: 8px; height: 8px; }
 
     // Уведомление, как BaseNotification: полупрозрачная плашка, обложка 40 и текст.
     // Въезд и уход — переход Slide из react-toastify (`Toastify--animate` 0,7 с, кривая ease):
@@ -386,13 +538,13 @@ export component AppWindow inherits Window {
         }
         visible: k > 0;
         x: (parent.width - self.width) / 2;
-        y: parent.height - (App.page == Page.wave ? 96px : 140px) + (1 - k) * (on ? 1.1 * self.height : 500px);
+        y: parent.height - (App.page == Page.wave && !App.classic ? 96px : 140px) + (1 - k) * (on ? 1.1 * self.height : 500px);
         width: min(parent.width * 0.9, max(App.toast-has-cover ? 360px : 0px, (App.toast-link != "" ? rich.preferred-width : toast-text.preferred-width) + cover-w + 32px));
         height: 56px;
-        border-radius: Theme.radius-size-l;
-        background: Theme.background-color-primary-enabled-popover;
+        border-radius: App.classic ? 0px : Theme.radius-size-l;
+        background: App.classic ? Classic.popup-bg : Theme.background-color-primary-enabled-popover;
         border-width: 1px;
-        border-color: Theme.controls-color-secondary-outline-selected;
+        border-color: App.classic ? Classic.popup-border : Theme.controls-color-secondary-outline-selected;
         drop-shadow-blur: 20px;
         drop-shadow-offset-y: 1px;
         drop-shadow-color: #0000003d;
@@ -400,7 +552,7 @@ export component AppWindow inherits Window {
             x: 8px;
             width: 40px;
             height: 40px;
-            radius: Theme.radius-size-s;
+            radius: App.classic ? 4px : Theme.radius-size-s;
             source: App.toast-cover;
         }
         // Тосты повтора и перемешивания вместо обложки показывают значок режима, как
@@ -418,16 +570,21 @@ export component AppWindow inherits Window {
                 colorize: App.toast-icon-unset ? Theme.controls-color-primary-text-enabled : Theme.controls-color-primary-text-enabled-variant;
             }
         }
-        toast-text := Text {
+        toast-text := Label {
             x: 16px + cover-w - (App.toast-has-cover ? 8px : 0px);
             width: parent.width - self.x - 16px;
             text: parent.kept;
             overflow: elide;
             vertical-alignment: center;
             color: Theme.controls-color-primary-text-enabled-variant;
-            font-size: Theme.font-size-label-m;
-            font-weight: 500;
+            font-family: App.classic ? Classic.font : App.text-font;
+            font-size: App.classic ? 14px : Theme.font-size-label-m;
+            font-weight: App.classic ? 400 : 500;
             visible: App.toast-link == "";
+            if App.toast-path != "": TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { App.toast-reveal(); }
+            }
         }
         // Как BaseNotificationLike оригинала: текст цветом `primary-text-enabled`, название (не
         // шире 120) и «Коллекцию» — ссылки цветом `enabled_variant`, под курсором `hovered`.
@@ -438,39 +595,43 @@ export component AppWindow inherits Window {
             visible: App.toast-link != "";
             alignment: start;
             spacing: 7px;
-            Text {
+            Label {
                 text: App.toast;
                 vertical-alignment: center;
                 color: Theme.controls-color-primary-text-enabled;
-                font-size: Theme.font-size-label-m;
-                font-weight: 500;
+                font-family: App.classic ? Classic.font : App.text-font;
+                font-size: App.classic ? 14px : Theme.font-size-label-m;
+                font-weight: App.classic ? 400 : 500;
             }
-            Text {
+            Label {
                 max-width: 120px;
                 text: App.toast-title;
                 overflow: elide;
                 vertical-alignment: center;
                 color: title-ta.has-hover ? Theme.controls-color-primary-text-hovered : Theme.controls-color-primary-text-enabled-variant;
-                font-size: Theme.font-size-label-m;
-                font-weight: 500;
+                font-family: App.classic ? Classic.font : App.text-font;
+                font-size: App.classic ? 14px : Theme.font-size-label-m;
+                font-weight: App.classic ? 400 : 500;
                 title-ta := TouchArea {
                     mouse-cursor: MouseCursor.pointer;
                     clicked => { App.toast-open(false); }
                 }
             }
-            Text {
+            Label {
                 text: App.toast-mid;
                 vertical-alignment: center;
                 color: Theme.controls-color-primary-text-enabled;
-                font-size: Theme.font-size-label-m;
-                font-weight: 500;
+                font-family: App.classic ? Classic.font : App.text-font;
+                font-size: App.classic ? 14px : Theme.font-size-label-m;
+                font-weight: App.classic ? 400 : 500;
             }
-            Text {
+            Label {
                 text: App.toast-link;
                 vertical-alignment: center;
                 color: link-ta.has-hover ? Theme.controls-color-primary-text-hovered : Theme.controls-color-primary-text-enabled-variant;
-                font-size: Theme.font-size-label-m;
-                font-weight: 500;
+                font-family: App.classic ? Classic.font : App.text-font;
+                font-size: App.classic ? 14px : Theme.font-size-label-m;
+                font-weight: App.classic ? 400 : 500;
                 link-ta := TouchArea {
                     mouse-cursor: MouseCursor.pointer;
                     clicked => { App.toast-open(true); }
@@ -490,31 +651,33 @@ export component AppWindow inherits Window {
         y: Theme.spacer-size-m - (1 - k) * 16px;
         width: min(parent.width * 0.9, update-text.preferred-width + Theme.spacer-size-l + Theme.spacer-size-m + changes.width + Theme.spacer-size-m + update-btn.width + Theme.spacer-size-xxs);
         height: update-btn.height + 2 * Theme.spacer-size-xxs;
-        border-radius: Theme.radius-size-l;
-        background: Theme.background-color-primary-enabled-popover;
+        border-radius: App.classic ? 0px : Theme.radius-size-l;
+        background: App.classic ? Classic.popup-bg : Theme.background-color-primary-enabled-popover;
         border-width: 1px;
-        border-color: Theme.controls-color-secondary-outline-selected;
+        border-color: App.classic ? Classic.popup-border : Theme.controls-color-secondary-outline-selected;
         drop-shadow-blur: 20px;
         drop-shadow-offset-y: 1px;
         drop-shadow-color: #0000003d;
-        update-text := Text {
+        update-text := Label {
             x: Theme.spacer-size-l;
             width: changes.x - self.x - Theme.spacer-size-m;
             text: T.t("Доступна версия ") + App.update-version;
             overflow: elide;
             vertical-alignment: center;
             color: Theme.controls-color-primary-text-enabled-variant;
-            font-size: Theme.font-size-label-m;
-            font-weight: 500;
+            font-family: App.classic ? Classic.font : App.text-font;
+            font-size: App.classic ? 14px : Theme.font-size-label-m;
+            font-weight: App.classic ? 400 : 500;
         }
         // Ссылка на список изменений, чтобы перед обновлением было видно, что поменялось в коде.
-        changes := Text {
+        changes := Label {
             x: update-btn.x - self.width - Theme.spacer-size-m;
             text: T.t("Что изменилось");
             vertical-alignment: center;
             color: changes-ta.has-hover ? Theme.controls-color-primary-text-enabled-variant : Theme.controls-color-primary-text-enabled;
-            font-size: Theme.font-size-label-m;
-            font-weight: 500;
+            font-family: App.classic ? Classic.font : App.text-font;
+            font-size: App.classic ? 14px : Theme.font-size-label-m;
+            font-weight: App.classic ? 400 : 500;
             changes-ta := TouchArea {
                 mouse-cursor: MouseCursor.pointer;
                 clicked => { App.update-changes(); }
@@ -524,17 +687,18 @@ export component AppWindow inherits Window {
             x: parent.width - self.width - Theme.spacer-size-xxs;
             width: max(126px, update-label.preferred-width + 2 * Theme.spacer-size-l);
             height: 32px;
-            border-radius: self.height / 2;
+            border-radius: App.classic ? 0px : self.height / 2;
             background: update-ta.pressed ? Theme.controls-color-secondary-default-pressed
                 : update-ta.has-hover ? Theme.controls-color-secondary-default-hovered
                 : Theme.controls-color-secondary-default-enabled;
             opacity: App.update-busy ? 0.6 : 1;
-            update-label := Text {
+            update-label := Label {
                 text: App.update-busy ? T.t("Загрузка…") : App.update-can-install && !App.update-notify-only
                     ? T.t("Обновить") : T.t("Открыть страницу релизов");
                 color: Theme.controls-color-secondary-on-default-enabled;
-                font-size: Theme.font-size-label-m;
-                font-weight: 500;
+                font-family: App.classic ? Classic.font : App.text-font;
+                font-size: App.classic ? 14px : Theme.font-size-label-m;
+                font-weight: App.classic ? 400 : 500;
             }
             update-ta := TouchArea {
                 enabled: !App.update-busy;
@@ -550,24 +714,39 @@ export component AppWindow inherits Window {
         y: App.hint-y - self.height - 8px;
         width: hint-label.preferred-width + 24px;
         height: 32px;
-        border-radius: Theme.radius-size-m;
+        border-radius: App.classic ? 0px : Theme.radius-size-m;
         background: Theme.dark ? #262626 : #1a1a1a;
         drop-shadow-blur: 8px;
         drop-shadow-color: #0000003d;
-        hint-label := Text {
+        hint-label := Label {
             text: App.hint-text;
-            font-size: Theme.font-size-label-m;
-            font-weight: 500;
+            font-family: App.classic ? Classic.font : App.text-font;
+            font-size: App.classic ? 14px : Theme.font-size-label-m;
+            font-weight: App.classic ? 400 : 500;
             color: #ffffffe6;
         }
     }
 
-    if App.mini: MiniPlayer {
+    if App.mini && !App.classic: MiniPlayer {
         x: 0;
         y: 0;
         width: parent.width;
         height: parent.height;
     }
+    if App.mini && App.classic: ClassicMini {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+    }
+    if App.mini && App.classic: ResizeEdge { dir: 0; x: 8px; y: 0; width: parent.width - 16px; height: 4px; }
+    if App.mini && App.classic: ResizeEdge { dir: 4; x: 8px; y: parent.height - 4px; width: parent.width - 16px; height: 4px; }
+    if App.mini && App.classic: ResizeEdge { dir: 1; x: parent.width - 8px; y: 0; width: 8px; height: 8px; }
+    if App.mini && App.classic: ResizeEdge { dir: 6; x: 0; y: 8px; width: 4px; height: parent.height - 16px; }
+    if App.mini && App.classic: ResizeEdge { dir: 2; x: parent.width - 4px; y: 8px; width: 4px; height: parent.height - 16px; }
+    if App.mini && App.classic: ResizeEdge { dir: 7; x: 0; y: 0; width: 8px; height: 8px; }
+    if App.mini && App.classic: ResizeEdge { dir: 5; x: 0; y: parent.height - 8px; width: 8px; height: 8px; }
+    if App.mini && App.classic: ResizeEdge { dir: 3; x: parent.width - 8px; y: parent.height - 8px; width: 8px; height: 8px; }
 
     TipLayer {
         x: 0;

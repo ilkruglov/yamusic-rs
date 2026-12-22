@@ -1,7 +1,7 @@
 //! Шрифты и шейдер волны берутся из установленной Яндекс Музыки, как на десктопе из
 //! app.asar: в репозитории их нет. APK — обычный zip, читаем из него только нужные файлы.
 
-use crate::config::log;
+use yamusic_core::config::log;
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};

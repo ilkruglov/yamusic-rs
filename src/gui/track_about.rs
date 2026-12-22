@@ -1,8 +1,14 @@
 //! Окно «О треке» (`CurrentTrackInfo` оригинала): участники записи, у выпуска и главы — ещё
 //! описание и ссылка на подкаст или книгу. Данные грузятся при каждом открытии.
 
-use super::*;
-use crate::api::{Res, TrackInfo};
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use slint::{ComponentHandle, ModelRc, VecModel};
+use yamusic_core::api::{target, Res, Track, TrackInfo};
+use yamusic_core::config::log;
+
+use super::{with_ctx, App, Ctx, InfoLine, Page};
 
 thread_local! {
     /// Номер открытия и альбом для строки-ссылки: ответ для закрытого окна не нужен.
@@ -122,7 +128,7 @@ impl Ctx {
         let app = ui.global::<App>();
         app.set_track_about_open(false);
         app.set_fullscreen(false);
-        self.navigate(Page::List, Some(format!("album:{album}")), true);
+        self.navigate(Page::List, Some(target::album(&album)), true);
     }
 }
 

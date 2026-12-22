@@ -1,7 +1,7 @@
 // Сетка карточек для страниц «Смотреть всё» (плейлисты, альбомы).
 
 import { Theme } from "theme.slint";
-import { Icons, Icon, NavCircle, PillButton, ScrollBar } from "widgets.slint";
+import { Icons, Icon, NavCircle, PillButton, ScrollBar, Label } from "widgets.slint";
 import { T, App } from "state.slint";
 import { Tab } from "rows.slint";
 import { CardTile, Shelf } from "shelf.slint";
@@ -11,9 +11,14 @@ import { CardTile, Shelf } from "shelf.slint";
 export component GridPage inherits Rectangle {
     property <length> pad: 25px;
     property <string> current-title: App.grid-title;
-    changed current-title => { flick.content-y = 0px; }
+    changed current-title => {
+        if !App.scroll-hold {
+            flick.content-y = 0px;
+        }
+    }
 
     flick := Flickable {
+        mouse-drag-pan-enabled: false;
         property <length> w: self.width - 2 * pad;
         property <int> cols: max(2, floor((w + 24px) / 228px));
         property <length> size: (w - (cols - 1) * 24px) / cols;
@@ -37,7 +42,7 @@ export component GridPage inherits Rectangle {
             icon: Icons.arrow-left-small;
             clicked => { App.go-back(); }
         }
-        Text {
+        Label {
             x: App.can-back ? 73px : pad;
             y: 25px;
             width: parent.width - self.x - pad - (sort-label.visible ? sort-label.width + 12px : 0px);
@@ -106,7 +111,7 @@ export component GridPage inherits Rectangle {
                 animate background { duration: App.motion ? 150ms : 0ms; }
                 Icon { source: Icons.add-large; size: 38px; colorize: Theme.controls-color-primary-text-enabled; }
             }
-            Text {
+            Label {
                 y: flick.size + 9px;
                 text: T.t("Новый плейлист");
                 font-size: Theme.font-size-label-s;
