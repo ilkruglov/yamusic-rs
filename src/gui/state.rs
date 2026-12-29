@@ -98,6 +98,8 @@ pub(super) struct CollectionState {
     pub playlists: Vec<Playlist>,
     pub albums: Vec<Album>,
     pub shown: Option<Arc<Data>>,
+    /// Ширина карточек, под которую взяты обложки, и прежняя: её обложки видны, пока грузятся новые.
+    pub card_w: [f32; 2],
     pub pl_tab: usize,
     pub album_tab: usize,
     pub liked_albums: HashSet<String>,
@@ -192,6 +194,8 @@ pub(super) struct PlaybackUiState {
     pub queue_ids: Vec<String>,
     pub trailer: Option<Trailer>,
     pub plays_sent: u64,
+    /// Последняя ошибка плеера: одно и то же сообщение показываем один раз.
+    pub error: Option<String>,
 }
 
 /// Станции «Радио» классического интерфейса.
@@ -217,6 +221,12 @@ pub(super) struct State {
     pub dark: bool,
     pub uid: String,
     pub net: Option<Net>,
+    /// Поколение сессии входа: отсекает запоздалые ответы после выхода или смены аккаунта.
+    pub auth_gen: u64,
+    pub refreshing_token: bool,
+    pub refresh_retry: Option<Instant>,
+    pub auth_expired: bool,
+    pub last_refresh_check: Option<Instant>,
     /// Пока пользователь ничего не включил, плеер показывается пустым — как в официальном приложении.
     pub started: bool,
     pub last_audio_output_error: Option<Instant>,
@@ -246,6 +256,11 @@ impl State {
             dark,
             uid: String::new(),
             net: None,
+            auth_gen: 0,
+            refreshing_token: false,
+            refresh_retry: None,
+            auth_expired: false,
+            last_refresh_check: None,
             started: false,
             last_audio_output_error: None,
             plus_warned: false,
@@ -270,6 +285,44 @@ impl State {
     pub(super) fn download_stop(&self) -> Option<&AtomicBool> {
         self.list.shown.as_ref()?;
         self.list.download.as_ref()?.stop_for(&self.uid, self.list.key.as_deref())
+    }
+
+    /// Полный сброс данных и кэшей текущей сессии при выходе или протухании входа.
+    pub(super) fn reset_session(&mut self) {
+        self.auth_gen = self.auth_gen.wrapping_add(1);
+        self.refreshing_token = false;
+        self.refresh_retry = None;
+        self.auth_expired = false;
+        self.last_refresh_check = None;
+        self.net = None;
+        self.started = false;
+        self.plus_warned = false;
+        self.likes_private = false;
+        self.uid.clear();
+        self.track_id = None;
+        self.experiments.clear();
+        self.nav = NavState::default();
+        self.collection = CollectionState::default();
+        if let Some(dl) = self.list.download.take() {
+            dl.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        self.list = ListState::default();
+        self.artist = ArtistState::default();
+        self.search = SearchState::default();
+        self.browse = BrowseState::default();
+        self.menu = MenuState::default();
+        self.lyrics = LyricsState::default();
+        self.playback = PlaybackUiState::default();
+        self.classic.radio = RadioState::default();
+        self.wave.wheel.clear();
+        self.wave.wheel_seeds = None;
+        self.wave.tune_seeds.clear();
+        self.wave.liked.clear();
+        self.wave.busy.clear();
+        self.wave.tune.clear();
+        self.wave.cutout_raw = None;
+        self.wave.cutout_gen = self.wave.cutout_gen.wrapping_add(1);
+        self.wave.vibe_key = None;
     }
 }
 
@@ -362,4 +415,27 @@ impl State {
             .or_else(|| self.artist.saved_artist_marks.get(id).copied())
             .unwrap_or_else(|| self.remote_artist_mark(id))
     }
+}
+
+#[test]
+fn token_renewal_keeps_pending_likes_but_logout_invalidates_the_old_snapshot() {
+    use yamusic_core::api::Api;
+    let mut st = State::new(Config::default(), false);
+    let first = Net::new(Api::new("old"), "A".into(), Arc::new(|| {}));
+    st.net = Some(first.clone());
+    st.uid = first.uid.clone();
+    let snapshot = st.auth_gen;
+    let key = ("albums", "1".to_string());
+    st.collection.entity_likes.insert(key.clone(), EntityLike { confirmed: false, desired: true });
+    st.net = Some(first.renewed(Api::new("fresh")));
+    let active = st.net.as_ref().filter(|n| n.same_session(&first)).unwrap();
+    assert_eq!(active.api.token(), "fresh");
+    assert_eq!(st.collection.entity_likes.get_mut(&key).unwrap().complete(true, true), None);
+    assert_eq!(st.auth_gen, snapshot);
+
+    st.reset_session();
+    assert_ne!(st.auth_gen, snapshot);
+    assert!(st.net.is_none() && st.uid.is_empty() && st.collection.entity_likes.is_empty());
+    let second = Net::new(Api::new("second"), "B".into(), Arc::new(|| {}));
+    assert!(!second.same_session(&first));
 }

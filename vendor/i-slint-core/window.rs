@@ -927,6 +927,9 @@ impl WindowInner {
     /// A click outside the focused selectable text takes the focus and the selection from it, as
     /// in a browser; on the release, so that a menu item can still copy the selection.
     pub(crate) fn process_mouse_input(&self, event: MouseEvent) -> Option<MouseDispatchResult> {
+        if matches!(event, MouseEvent::Exit | MouseEvent::Pressed { button: PointerEventButton::Left, .. }) {
+            crate::items::cancel_text_drag();
+        }
         if self.drag_selection(&event) {
             return Some(MouseDispatchResult { drag_action: None, accepted: true });
         }

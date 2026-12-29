@@ -309,6 +309,7 @@ impl Config {
     pub fn forget_token(&mut self) {
         self.token = None;
         self.token_sealed = None;
+        self.token_plain = None;
         (secrets().forget)("token");
     }
 

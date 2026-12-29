@@ -97,7 +97,13 @@ pub fn start(player: Player) {
 }
 
 fn download(url: &str) -> Option<Vec<u8>> {
-    let resp = reqwest::blocking::get(url).ok()?.error_for_status().ok()?;
+    static HTTP: OnceLock<reqwest::blocking::Client> = OnceLock::new();
+    if HTTP.get().is_none() {
+        let client = reqwest::blocking::Client::builder().timeout(Duration::from_secs(15)).build().ok()?;
+        let _ = HTTP.set(client);
+    }
+    let client = HTTP.get()?;
+    let resp = client.get(url).send().ok()?.error_for_status().ok()?;
     resp.bytes().ok().map(|b| b.to_vec())
 }
 
@@ -170,7 +176,7 @@ extern "system" fn on_action(_env: JNIEnv, _class: JClass, code: jint) {
     let Some(p) = PLAYER.get() else { return };
     let s = p.state();
     match code {
-        0 if !s.playing => p.send(Cmd::PlayPause),
+        0 => p.send(Cmd::Resume),
         1 if s.playing => p.send(Cmd::PlayPause),
         2 => p.send(Cmd::Next),
         3 => p.send(Cmd::Prev),

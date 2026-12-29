@@ -136,6 +136,8 @@ pub enum Cmd {
     AsioLimit(bool),
     Pause,
     Login(String),
+    /// Обновить OAuth-токен в живой сессии без сброса текущего трека и очереди.
+    UpdateToken(String),
     Logout,
     PlayPause,
     /// Снять с паузы (если уже играет — ничего не делать).
@@ -215,12 +217,12 @@ enum Msg {
     Dislikes(u64, Res<Vec<String>>),
     ReactionFinished { uid: String, id: String, seq: u64, kind: Reaction, remove: bool, result: Res<()> },
     Batch { res: Res<Batch>, replace: bool, gen: u64 },
-    Audio { gen: u64, res: Res<Audio> },
+    Audio { gen: u64, request: u64, res: Res<Audio> },
     Prefetch { request: u64, key: PrefetchKey, res: Res<Audio> },
     Resume(u64, Res<Option<Resume>>),
     Remote { request: u64, paused: bool, res: Res<Option<Resume>> },
-    TransferOut,
-    Claimed { res: Res<Option<Resume>>, done: Box<dyn FnOnce(Res<()>) + Send> },
+    TransferOut { generation: u64, res: Res<()>, done: Box<dyn FnOnce(Res<()>) + Send> },
+    Claimed { generation: u64, res: Res<Option<Resume>>, done: Box<dyn FnOnce(Res<()>) + Send> },
     PlaySent,
 }
 
@@ -338,8 +340,11 @@ impl Player {
         if matches!(c, Cmd::Pause | Cmd::PlayPause | Cmd::Login(_) | Cmd::Logout | Cmd::Jump(_) | Cmd::Next | Cmd::Prev | Cmd::Wave(_) | Cmd::TuneWave(_) | Cmd::PlayList { .. }) {
             let mut request = self.source_request.lock().unwrap();
             *request = request.wrapping_add(1);
-            if matches!(c, Cmd::Logout) {
-                self.shared.lock().unwrap().logout_pending = true;
+            if matches!(c, Cmd::Login(_) | Cmd::Logout) {
+                let mut s = self.shared.lock().unwrap();
+                s.logout_pending |= matches!(c, Cmd::Logout);
+                s.status = if s.logout_pending { Status::LoggedOut } else { Status::Connecting };
+                s.error = None;
             }
             let _ = self.tx.send(Msg::Cmd(c));
         } else {

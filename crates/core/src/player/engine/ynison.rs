@@ -22,8 +22,8 @@ pub(super) struct Ynison {
     pub system_volume: Option<f32>,
     pub remote_request: u64,
     pub remote_pending: bool,
-    /// Поколение трека, загруженного по команде другого клиента. Не отправляем его обратно.
-    pub remote_load: Option<u64>,
+    /// Поколение удалённой загрузки и признак локального изменения паузы.
+    pub remote_load: Option<(u64, bool)>,
     /// Позиция на случай выхода, пока следующий трек ещё грузится.
     pub last_playback: Option<Playback>,
     published: Option<Instant>,
@@ -39,7 +39,6 @@ impl Ynison {
     pub fn cancel_remote(&mut self) {
         self.remote_request += 1;
         self.remote_pending = false;
-        self.remote_load = None;
     }
 
     pub fn reset(&mut self) {
@@ -75,7 +74,12 @@ impl Engine {
     }
 
     pub(super) fn publish_queue(&mut self) {
-        if !self.loaded || self.ynison.remote_pending {
+        if !self.loaded {
+            // Локальное изменение очереди опубликует play_loaded после загрузки.
+            self.ynison.remote_load = None;
+            return;
+        }
+        if self.ynison.remote_pending {
             return;
         }
         let Some(session) = &self.ynison.session else { return };
@@ -89,6 +93,9 @@ impl Engine {
     pub(super) fn publish_status(&mut self) {
         self.ynison.seek_due = None;
         self.ynison.published = Some(Instant::now());
+        if let Some((_, changed)) = &mut self.ynison.remote_load {
+            *changed = true;
+        }
         if self.loaded && !self.ynison.remote_pending {
             if let (Some(session), Some(status)) = (&self.ynison.session, self.playback()) {
                 session.send(Update::Status(status));
@@ -147,6 +154,7 @@ impl Engine {
             done(Err("нет входа".into()));
             return;
         };
+        let generation = self.account_generation;
         if let Some(target_id) = target {
             let now = if self.ynison.session.is_some() {
                 self.publish_status();
@@ -160,10 +168,7 @@ impl Engine {
             let tx = self.tx.clone();
             std::thread::spawn(move || {
                 let res = crate::api::ynison::transfer(api.token(), &crate::api::ynison::device_id(), &target_id, now);
-                if res.is_ok() {
-                    let _ = tx.send(Msg::TransferOut);
-                }
-                done(res);
+                let _ = tx.send(Msg::TransferOut { generation, res, done });
             });
             return;
         }
@@ -175,7 +180,7 @@ impl Engine {
         std::thread::spawn(move || {
             let ctl = format!("{}-ctl", crate::api::ynison::device_id());
             let res = crate::api::ynison::playing(api.token(), &ctl).and_then(|p| resolve_playing(&api, p));
-            let _ = tx.send(Msg::Claimed { res, done });
+            let _ = tx.send(Msg::Claimed { generation, res, done });
         });
     }
 
@@ -198,6 +203,7 @@ impl Engine {
         while let Some(event) = self.ynison.session.as_mut().and_then(Session::poll) {
             match event {
                 Event::Lost => self.lose_ynison(),
+                Event::AuthFailed(_, e) => self.fail_auth(e),
                 Event::Volume(volume) => {
                     self.ynison.volume_due = None;
                     self.volume = volume;
@@ -210,7 +216,7 @@ impl Engine {
         }
     }
 
-    fn remote_player(&mut self, p: Playing, change: Change) {
+    fn remote_player(&mut self, mut p: Playing, change: Change) {
         self.ynison.remote_request += 1;
         self.ynison.seek_due = None;
         self.ynison.published = Some(Instant::now());
@@ -218,11 +224,16 @@ impl Engine {
         // Изменение повтора приходит как полная очередь с прежним статусом.
         // В этом случае не перезагружаем аудио и не перематываем его назад.
         let queue_changed = change != Change::Status;
-        let same_queue = queue_changed && !self.ynison.remote_pending && self.ynison_now().is_some_and(|now| now.same_queue(&p));
+        let now = (queue_changed && !self.ynison.remote_pending).then(|| self.ynison_now()).flatten();
+        let same_queue = now.as_ref().is_some_and(|now| now.same_queue(&p));
         if same_queue {
             self.q.set_repeat(p.repeat);
             if change == Change::Queue {
                 return;
+            }
+        } else if change == Change::Queue && same && self.loaded {
+            if let Some(now) = now {
+                keep_local_status(&now, &mut p);
             }
         }
         if (queue_changed && !same_queue) || !same || self.ynison.remote_pending {
@@ -238,6 +249,9 @@ impl Engine {
             });
             return;
         }
+        if let Some((_, changed)) = &mut self.ynison.remote_load {
+            *changed = false;
+        }
         if p.paused && !self.paused {
             self.pause();
         }
@@ -250,6 +264,19 @@ impl Engine {
         }
         if !p.paused && self.paused {
             self.play();
+            // Устройство по-прежнему недоступно. На телефоне тоже должна остаться пауза.
+            if self.paused { self.publish_status(); }
         }
+    }
+}
+
+/// При смене очереди прежний статус может отставать на минуту. Различаем повторы одного трека.
+fn keep_local_status(now: &Now, p: &mut Playing) {
+    let Some(id) = p.track_id() else { return };
+    let local = now.tracks[..now.index].iter().filter(|t| t.id == id).count();
+    let remote = p.track_ids[..p.index].iter().filter(|t| t.as_str() == id).count();
+    if now.entity_type == p.entity_type && now.entity_id == p.entity_id && local == remote {
+        p.progress_ms = now.playback.progress_ms;
+        p.paused = now.playback.paused;
     }
 }

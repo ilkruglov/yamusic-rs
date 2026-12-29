@@ -39,6 +39,9 @@ fn client() -> reqwest::blocking::Client {
 
 fn post(form: &[(&str, &str)], path: &str) -> Result<Value, String> {
     let resp = client().post(format!("{OAUTH_BASE}{path}")).form(form).send().map_err(|e| format!("сеть: {}", crate::config::chain(&e)))?;
+    if resp.status().is_server_error() || resp.status().as_u16() == 429 {
+        return Err(format!("OAuth: HTTP {}", resp.status()));
+    }
     let text = resp.text().map_err(|e| format!("сеть: {}", crate::config::chain(&e)))?;
     serde_json::from_str(&text).map_err(|_| format!("ответ OAuth: {}", text.chars().take(200).collect::<String>()))
 }
@@ -130,8 +133,29 @@ pub fn revoke(access: &str) -> Result<(), String> {
     }
 }
 
+#[derive(Debug, PartialEq)]
+pub enum RefreshError {
+    Rejected,
+    Temporary,
+}
+
+fn refresh_result(v: &Value) -> Result<Token, RefreshError> {
+    if v.get("error").and_then(Value::as_str) == Some("invalid_grant") {
+        return Err(RefreshError::Rejected);
+    }
+    token_from(v).ok_or(RefreshError::Temporary)
+}
+
+#[test]
+fn only_rejected_grants_require_new_login() {
+    for error in ["server_error", "temporarily_unavailable", "slow_down"] {
+        assert!(matches!(refresh_result(&serde_json::json!({"error":error})), Err(RefreshError::Temporary)));
+    }
+    assert!(matches!(refresh_result(&serde_json::json!({"error":"invalid_grant"})), Err(RefreshError::Rejected)));
+}
+
 /// Продлить токен по refresh_token, пока старый не истёк.
-pub fn refresh(refresh_token: &str) -> Result<Token, String> {
+pub fn refresh(refresh_token: &str) -> Result<Token, RefreshError> {
     let v = post(
         &[
             ("grant_type", "refresh_token"),
@@ -140,6 +164,6 @@ pub fn refresh(refresh_token: &str) -> Result<Token, String> {
             ("client_secret", OAUTH_CLIENT_SECRET),
         ],
         "/token",
-    )?;
-    token_from(&v).ok_or_else(|| v.get("error_description").and_then(|e| e.as_str()).unwrap_or("не удалось продлить вход").to_string())
+    ).map_err(|_| RefreshError::Temporary)?;
+    refresh_result(&v)
 }

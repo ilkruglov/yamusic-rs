@@ -25,6 +25,11 @@ fn with_home<R>(f: impl FnOnce(&mut Home) -> R) -> Option<R> {
     HOME.with(|h| h.borrow_mut().as_mut().map(f))
 }
 
+pub(crate) fn clear(ui: &App) {
+    HOME.with(|h| h.borrow_mut().take());
+    ui.set_wheel(ModelRc::default());
+}
+
 /// Вошли в аккаунт: загрузить колесо.
 pub fn start(ui: &App, api: Arc<Api>, images: Images) {
     HOME.with(|h| {
@@ -33,9 +38,10 @@ pub fn start(ui: &App, api: Arc<Api>, images: Images) {
     std::thread::spawn(move || {
         let wheel = api.wheel(&[]);
         let _ = slint::invoke_from_event_loop(move || match wheel {
-            Ok(items) => {
+            Ok(items) if crate::profile::is_current(&api) => {
                 with_home(|h| h.set_wheel(items));
             }
+            Ok(_) => {}
             Err(e) => log(format!("колесо: {e}")),
         });
     });

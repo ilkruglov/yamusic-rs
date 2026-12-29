@@ -44,6 +44,7 @@ impl Engine {
 
     pub(super) fn on_batch(&mut self, b: Batch, replace: bool) {
         let replace = replace && self.wave.starting;
+        self.wave.tune = None;
         self.wave.batch_id = b.batch_id;
         self.wave.clone_pending = false;
         self.wave.restore_last = None;
@@ -168,7 +169,7 @@ impl Engine {
     pub(super) fn resume(&mut self) {
         let was_paused = self.paused;
         self.play();
-        if was_paused && self.loaded && !self.paused {
+        if was_paused && !self.paused {
             if self.ynison.session.is_none() {
                 self.publish_start();
             } else {
@@ -269,7 +270,7 @@ impl Engine {
         self.set_source(r.source);
         self.q.set_repeat(r.repeat);
         self.resume_at = Some((track.id.clone(), r.position));
-        self.ynison.remote_load = Some(self.gen + 1);
+        self.ynison.remote_load = Some((self.gen + 1, false));
         if self.q.is_wave() {
             self.feedback("radioStarted", None, None);
             self.q.queue.push_back(track);

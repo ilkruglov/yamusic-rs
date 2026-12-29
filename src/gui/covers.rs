@@ -1,7 +1,7 @@
 //! Slint-кэш обложек и модель строк: картинка берётся из кэша при показе и в модели не хранится.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::rc::{Rc, Weak};
 
 use slint::{Image, Model, ModelNotify, ModelTracker, Rgba8Pixel, SharedPixelBuffer};
@@ -181,6 +181,7 @@ impl Images {
 /// Обложка строки: откуда и в какое поле.
 pub(super) struct Cover<T> {
     pub url: String,
+    pub previous_url: Option<String>,
     pub px: u32,
     pub set: fn(&mut T, Image),
 }
@@ -190,24 +191,10 @@ pub(super) struct CoverModel<T> {
     images: Images,
     /// Обложки в пути: строка и номер обложки в ней.
     asked: RefCell<HashSet<(usize, usize)>>,
+    /// Прежний размер тех же обложек: он виден, пока грузится новый.
+    pub was: Cell<u32>,
     notify: ModelNotify,
     this: Weak<Self>,
-}
-
-/// Сколько строк длинного списка держат обложки.
-const RECENT: usize = 160;
-
-/// Строки с обложками в порядке показа.
-#[derive(Default)]
-pub(super) struct Recent(VecDeque<usize>);
-
-impl Recent {
-    /// Отметить показанную строку и назвать ту, у которой обложку пора убрать.
-    pub fn touch(&mut self, row: usize) -> Option<usize> {
-        self.0.retain(|&r| r != row);
-        self.0.push_back(row);
-        if self.0.len() > RECENT { self.0.pop_front() } else { None }
-    }
 }
 
 /// Запрос обложки. Снятый с очереди забывается, и строка спросит её снова.
@@ -226,13 +213,17 @@ impl<T> Drop for Asked<T> {
 
 impl<T: Clone + 'static> CoverModel<T> {
     pub fn new(images: &Images, rows: Vec<(T, Vec<Cover<T>>)>) -> Rc<CoverModel<T>> {
-        Rc::new_cyclic(|this| CoverModel { rows, images: images.clone(), asked: Default::default(), notify: Default::default(), this: this.clone() })
+        Rc::new_cyclic(|this| CoverModel { rows, images: images.clone(), asked: Default::default(), was: Default::default(), notify: Default::default(), this: this.clone() })
     }
 
     fn ask(&self, at: (usize, usize), cover: &Cover<T>) -> Option<Image> {
         let image = self.images.cached(&cover.url, cover.px);
-        if image.is_some() || !self.asked.borrow_mut().insert(at) {
+        if image.is_some() {
             return image;
+        }
+        let was = self.images.cached(cover.previous_url.as_ref().unwrap_or(&cover.url), self.was.get());
+        if !self.asked.borrow_mut().insert(at) {
+            return was;
         }
         let asked = Asked { model: self.this.clone(), at };
         self.images.get_shown(&cover.url, cover.px, move |_| {
@@ -242,7 +233,7 @@ impl<T: Clone + 'static> CoverModel<T> {
                 m.notify.row_changed(row);
             }
         });
-        None
+        was
     }
 }
 
@@ -270,5 +261,37 @@ impl<T: Clone + 'static> Model for CoverModel<T> {
 
     fn as_any(&self) -> &dyn std::any::Any {
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn previous_size_is_shown_until_the_new_one_loads() {
+        let images = Images::new(false);
+        let load = |px: u32| images.done(format!("#{px}"), Some(RgbaImage { pixels: vec![0; (px * px * 4) as usize], width: px, height: px }));
+        // Без адреса обложка в сеть не просится: картинки кладём в кэш сами.
+        let cover = Cover { url: String::new(), previous_url: None, px: 200, set: |row: &mut Image, img| *row = img };
+        let model = CoverModel::new(&images, vec![(Image::default(), vec![cover])]);
+        let shown = || model.row_data(0).unwrap().size().width;
+        load(186);
+        assert_eq!(shown(), 0);
+        model.was.set(186);
+        assert_eq!(shown(), 186);
+        load(200);
+        assert_eq!(shown(), 200);
+
+        let uri = "example.test/cover/%%";
+        let before = yamusic_core::api::pic(uri, 195);
+        let after = yamusic_core::api::pic(uri, 203);
+        assert_ne!(before, after);
+        images.done(format!("{before}#195"), Some(RgbaImage { pixels: vec![0; 4], width: 1, height: 1 }));
+        let cover = Cover { url: after, previous_url: Some(before), px: 203, set: |r: &mut Image, img| *r = img };
+        let resized = CoverModel::new(&images, vec![(Image::default(), vec![cover])]);
+        resized.was.set(195);
+        resized.asked.borrow_mut().insert((0, 0));
+        assert_eq!(resized.row_data(0).unwrap().size().width, 1);
     }
 }

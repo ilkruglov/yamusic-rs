@@ -75,18 +75,20 @@ export component ClassicList inherits Rectangle {
                 border-radius: 4px;
             }
         }
-        for k in App.tracks.length: ClassicTrack {
-            property <int> i: App.list-first + k;
-            property <string> track-id: App.tracks[k].id;
+        for row in App.tracks.length: ClassicTrack {
+            property <int> slots: max(1, App.tracks.length);
+            property <int> k: mod(row + slots - mod(App.list-first, slots), slots);
+            property <int> i: App.list-first + self.k;
+            property <string> track-id: App.tracks[self.k].id;
             x: root.left;
-            y: root.rows-y + (self.i + App.tracks[k].shift) * root.row-h;
+            y: root.rows-y + (self.i + App.tracks[self.k].shift) * root.row-h;
             width: root.content-w;
             height: root.row-h;
-            item: App.tracks[k];
+            item: App.tracks[self.k];
             index: self.i;
             block: "list";
             numbered: root.album;
-            number: App.list-podcast ? App.list-count - self.i : App.tracks[k].num > 0 ? App.tracks[k].num : self.i + 1;
+            number: App.list-podcast ? App.list-count - self.i : App.tracks[self.k].num > 0 ? App.tracks[self.k].num : self.i + 1;
             current: self.i == App.list-current;
             play => { App.play-list(self.i); }
             like => { App.like-track(self.i); }

@@ -220,7 +220,7 @@ const PART_CARDS: usize = 12;
 struct Part {
     block: usize,
     rows: Range<usize>,
-    loaded: bool,
+    loaded: Option<Rc<()>>,
 }
 
 fn parts_of(block: usize, b: &Block) -> Vec<Part> {
@@ -230,9 +230,9 @@ fn parts_of(block: usize, b: &Block) -> Vec<Part> {
         _ => (b.tracks.len(), usize::MAX),
     };
     if n <= step {
-        return vec![Part { block, rows: 0..n, loaded: false }];
+        return vec![Part { block, rows: 0..n, loaded: None }];
     }
-    (0..n).step_by(step).map(|s| Part { block, rows: s..(s + step).min(n), loaded: false }).collect()
+    (0..n).step_by(step).map(|s| Part { block, rows: s..(s + step).min(n), loaded: None }).collect()
 }
 
 /// На сколько частей от показанной остаются картинки. Часть сетки занимает почти весь экран.
@@ -260,6 +260,17 @@ thread_local! {
 
 fn with<R>(f: impl FnOnce(&mut St) -> R) -> Option<R> {
     ST.with(|s| s.borrow_mut().as_mut().map(f))
+}
+
+pub(crate) fn clear(ui: &App) {
+    ST.with(|s| s.borrow_mut().take());
+    ARTIST_IDS.with(|ids| ids.borrow_mut().clear());
+    IMAGES.with(|images| images.prune());
+    let pages = ui.global::<Pages>();
+    pages.set_shown(false);
+    pages.set_page(Default::default());
+    pages.set_query("".into());
+    pages.set_here(false);
 }
 
 pub fn start(ui: &App, api: Arc<Api>, player: Player) {
@@ -354,6 +365,7 @@ fn tab(t: i32) {
         let Some(ui) = s.ui.upgrade() else { return };
         if t == 0 {
             s.stack.clear();
+            IMAGES.with(|images| images.prune());
             s.tab = 0;
             ui.set_tab(0);
             ui.global::<Pages>().set_shown(false);
@@ -385,12 +397,12 @@ fn back() {
         if let Some(ui) = s.ui.upgrade() {
             ui.invoke_refocus();
         }
-        IMAGES.with(|images| images.cancel_pending());
         if s.stack.len() > 1 {
             s.stack.pop();
             s.show();
         } else {
             s.stack.clear();
+            IMAGES.with(|images| images.prune());
             s.tab = 0;
             if let Some(ui) = s.ui.upgrade() {
                 ui.set_tab(0);
@@ -409,7 +421,7 @@ impl St {
             top.blocks = Rc::new(VecModel::default());
             top.parts.clear();
         }
-        IMAGES.with(|images| images.cancel_pending());
+        IMAGES.with(|images| images.prune());
         if key == Key::Search {
             ui.global::<Pages>().set_query("".into());
         }
@@ -427,7 +439,9 @@ impl St {
         std::thread::spawn(move || {
             let res = fetch(&api, &uid, &key);
             let _ = slint::invoke_from_event_loop(move || {
-                with(|s| s.loaded(id, key, res));
+                with(|s| {
+                    if Arc::ptr_eq(&s.api, &api) { s.loaded(id, key, res); }
+                });
             });
         });
     }
@@ -478,6 +492,7 @@ impl St {
         let icons = ui.get_icons();
         let visible = e.data.as_ref().map(|d| d.visible()).unwrap_or_default();
         e.parts = visible.iter().enumerate().flat_map(|(i, b)| parts_of(i, b)).collect();
+        IMAGES.with(|images| images.prune());
         let blocks: Vec<PBlock> = e.parts.iter().map(|p| pblock(visible[p.block], p.rows.clone(), &icons)).collect();
         e.blocks = Rc::new(VecModel::from(blocks));
         let d = e.data.as_ref();
@@ -522,16 +537,19 @@ impl St {
         let Some(visible) = e.data.as_ref().map(|d| d.visible()) else { return };
         let Some(kind) = e.parts.get(shown).and_then(|p| visible.get(p.block)).map(|b| b.kind) else { return };
         // Дальние части отдают картинки и загрузят их снова, когда вернутся на экран.
-        for (i, p) in e.parts.iter_mut().enumerate().filter(|(i, p)| p.loaded && i.abs_diff(shown) > keep_parts(kind)) {
-            p.loaded = false;
+        let mut evicted = false;
+        for (i, p) in e.parts.iter_mut().enumerate().filter(|(i, p)| p.loaded.is_some() && i.abs_diff(shown) > keep_parts(kind)) {
+            p.loaded = None;
+            evicted = true;
             if let Some(block) = visible.get(p.block) {
                 e.blocks.set_row_data(i, pblock(block, p.rows.clone(), &icons));
             }
         }
-        let Some(p) = e.parts.get_mut(shown).filter(|p| !p.loaded) else { return };
+        if evicted { IMAGES.with(|images| images.prune()); }
+        let Some(p) = e.parts.get_mut(shown).filter(|p| p.loaded.is_none()) else { return };
         let Some(block) = visible.get(p.block) else { return };
-        p.loaded = true;
-        load_block_images(&e.blocks, shown, block, p.rows.clone(), scale);
+        let part = p.loaded.insert(Rc::new(()));
+        load_block_images(part, &e.blocks, shown, block, p.rows.clone(), scale);
     }
 
     fn block(&self, b: usize) -> Option<Block> {
@@ -564,14 +582,16 @@ impl St {
         let Some(ui) = self.ui.upgrade() else { return };
         let icons = ui.get_icons();
         let scale = ui.window().scale_factor();
-        let Some(e) = self.stack.last() else { return };
+        let Some(e) = self.stack.last_mut() else { return };
         let Some(block) = e.data.as_ref().and_then(|d| d.visible().get(b).copied()) else { return };
-        for (shown, p) in e.parts.iter().enumerate().filter(|(_, p)| p.block == b) {
+        for (shown, p) in e.parts.iter_mut().enumerate().filter(|(_, p)| p.block == b) {
             e.blocks.set_row_data(shown, pblock(block, p.rows.clone(), &icons));
-            if p.loaded {
-                load_block_images(&e.blocks, shown, block, p.rows.clone(), scale);
+            if let Some(part) = &mut p.loaded {
+                *part = Rc::new(());
+                load_block_images(part, &e.blocks, shown, block, p.rows.clone(), scale);
             }
         }
+        IMAGES.with(|images| images.prune());
     }
 }
 
@@ -796,6 +816,7 @@ pub fn about(t: &Track) {
     std::thread::spawn(move || {
         let res = api.track_credits(&id);
         let _ = slint::invoke_from_event_loop(move || {
+            if !crate::profile::is_current(&api) { return; }
             let Some(ui) = crate::UI.get().and_then(|w| w.upgrade()) else { return };
             let pages = ui.global::<Pages>();
             match res {
@@ -812,12 +833,20 @@ pub fn about(t: &Track) {
 }
 
 fn pick(i: usize) {
-    let Some((t, api)) = with(|s| s.menu_track.clone().map(|t| (t, s.api.clone()))).flatten() else { return };
-    let Some((uid, list)) = now::playlist(i) else { return };
-    std::thread::spawn(move || match api.add_to_playlist(&uid, &list.kind, &[t]) {
+    if let Some(track) = with(|s| s.menu_track.clone()).flatten() {
+        add_to_playlist(i, track);
+    }
+}
+
+pub(crate) fn add_to_playlist(i: usize, track: Track) {
+    let (Some(api), Some((uid, list))) = (now::api(), now::playlist(i)) else { return };
+    std::thread::spawn(move || match api.add_to_playlist(&uid, &list.kind, &[track]) {
         Ok(()) => {
-            crate::toast(format!("Добавлено в «{}»", list.title));
-            let _ = slint::invoke_from_event_loop(now::reload_playlists);
+            let _ = slint::invoke_from_event_loop(move || {
+                if !crate::profile::is_current(&api) { return; }
+                crate::show_toast(format!("Добавлено в «{}»", list.title));
+                now::reload_playlists();
+            });
         }
         Err(e) => log(format!("добавить в плейлист: {e}")),
     });
@@ -938,10 +967,11 @@ fn action(b: usize, n: i32) {
             (1, Entity::Artist(id)) => {
                 let (api, p) = (s.api.clone(), s.player.clone());
                 let id = id.clone();
+                let request = p.begin_source_request();
                 std::thread::spawn(move || match api.trailer(&format!("artists/{id}")) {
                     Ok((title, tracks)) => {
-                        p.send(Cmd::PlayList { source: Source::List { kind: ListKind::Artist, id, title }, tracks, start: 0, after: After::Wave(Source::Wave) });
-                        p.send(Cmd::Resume);
+                        p.send_for_request(request, Cmd::PlayList { source: Source::List { kind: ListKind::Artist, id, title }, tracks, start: 0, after: After::Wave(Source::Wave) });
+                        p.send_for_request(request, Cmd::Resume);
                     }
                     Err(e) => log(format!("трейлер: {e}")),
                 });
@@ -1007,7 +1037,7 @@ fn search_edited(text: String, delay: Duration) {
                 let res = fetch(&api, "", &Key::Results(text));
                 let _ = slint::invoke_from_event_loop(move || {
                     with(|s| {
-                        if s.search_seq != seq {
+                        if !Arc::ptr_eq(&s.api, &api) || s.search_seq != seq {
                             return;
                         }
                         let Some(e) = s.stack.last_mut().filter(|e| e.key == Key::Search) else { return };
@@ -1127,7 +1157,7 @@ fn card_dp(kind: i32) -> f32 {
     }
 }
 
-fn load_block_images(blocks: &Rc<VecModel<PBlock>>, bi: usize, b: &Block, shown_rows: Range<usize>, scale: f32) {
+fn load_block_images(part: &Rc<()>, blocks: &Rc<VecModel<PBlock>>, bi: usize, b: &Block, shown_rows: Range<usize>, scale: f32) {
     let (shown_cards, shown_rows) = if b.kind == GRID { (&b.shown_cards()[shown_rows], 0..0) } else { (b.shown_cards(), shown_rows) };
     let Some(pb) = blocks.row_data(bi) else { return };
     let px = |dp: f32| ((dp * scale).round() as u32).clamp(1, 1000);
@@ -1135,7 +1165,7 @@ fn load_block_images(blocks: &Rc<VecModel<PBlock>>, bi: usize, b: &Block, shown_
         if let Some(uri) = &b.image {
             let size = px(if b.kind == LIKES_HEAD { 84.0 } else { 420.0 });
             let (m, url) = (Rc::downgrade(blocks), api::pic(uri, size));
-            images.get_cancellable(&url, size, move |img| {
+            images.get_for_part(part, &url, size, move |img| {
                 let Some(m) = m.upgrade() else { return };
                 if let Some(mut row) = m.row_data(bi) {
                     row.image = img.clone();
@@ -1152,7 +1182,7 @@ fn load_block_images(blocks: &Rc<VecModel<PBlock>>, bi: usize, b: &Block, shown_
             for (slot, uri) in c.covers.iter().filter(|u| !u.is_empty()).take(2).enumerate() {
                 let m = cards.clone();
                 let url = if b.kind == BANNERS { api::pic_wide(uri) } else { api::pic(uri, size) };
-                images.get_cancellable(&url, size, move |img| {
+                images.get_for_part(part, &url, size, move |img| {
                     if let Some(mut row) = m.row_data(i) {
                         if slot == 0 {
                             row.cover = img.clone();
@@ -1169,7 +1199,7 @@ fn load_block_images(blocks: &Rc<VecModel<PBlock>>, bi: usize, b: &Block, shown_
         for (i, t) in b.tracks[shown_rows].iter().enumerate() {
             let Some(uri) = &t.cover else { continue };
             let m = rows.clone();
-            images.get_cancellable(&api::pic(uri, size), size, move |img| {
+            images.get_for_part(part, &api::pic(uri, size), size, move |img| {
                 if let Some(mut row) = m.row_data(i) {
                     row.cover = img.clone();
                     m.set_row_data(i, row);

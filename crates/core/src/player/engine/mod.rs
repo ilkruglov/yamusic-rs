@@ -84,6 +84,7 @@ pub(super) struct Engine {
     progress_at: Instant,
     ynison: Ynison,
     account_generation: u64,
+    download_request: u64,
     account_retry: Option<(Instant, u32)>,
     gen: u64,
     loaded: bool,
@@ -141,6 +142,7 @@ impl Engine {
             progress_at: Instant::now(),
             ynison: Ynison::default(),
             account_generation: 0,
+            download_request: 0,
             account_retry: None,
             gen: 0,
             loaded: false,
@@ -234,6 +236,9 @@ impl Engine {
         self.ynison.reset();
         self.paused = true;
         self.resume_at = None;
+        self.broke_at = None;
+        self.errors_in_row = 0;
+        self.progress.clear();
         self.stop_audio();
         self.release_output();
         self.gen += 1;
@@ -241,15 +246,37 @@ impl Engine {
         self.q.reset();
         self.prefetch = None;
         self.prefetching = None;
+        self.prefetch_request = self.prefetch_request.wrapping_add(1);
         self.current_buf = None;
         let mut s = self.sh();
         s.track = None;
         s.resumed = false;
         s.source = Source::Wave;
         s.loading = false;
+        s.playing = false;
+        s.paused = true;
+        s.position = 0.0;
+        s.duration = 0.0;
+        s.format.clear();
+        s.upcoming.clear();
+        s.error = None;
+    }
+
+    pub(super) fn fail_auth(&mut self, e: String) {
+        log(format!("auth: {e}"));
+        self.account_retry = None;
+        self.wave.retry_at = None;
+        self.ynison.reset();
+        if !self.paused {
+            self.pause();
+        }
+        let mut s = self.sh();
+        s.loading = false;
+        s.status = Status::Failed(e);
     }
 
     pub(super) fn set_source(&mut self, src: Source) {
+        self.wave.remember_source(&src, &self.uid, &self.bg);
         self.q.set_source(src.clone());
         self.sh().source = src;
     }
@@ -386,8 +413,12 @@ impl Engine {
                     self.lose_ynison();
                 }
             }
-            Msg::TransferOut => self.lose_ynison(),
-            Msg::Claimed { res, done } => {
+            Msg::TransferOut { generation, .. } | Msg::Claimed { generation, .. } if generation != self.account_generation => {}
+            Msg::TransferOut { res, done, .. } => {
+                if res.is_ok() { self.lose_ynison(); }
+                done(res);
+            }
+            Msg::Claimed { res, done, .. } => {
                 match res {
                     Ok(Some(r)) => {
                         self.paused = false;
@@ -478,14 +509,15 @@ impl Engine {
                 self.wave.fetching = false;
                 match res {
                     Ok(b) => self.on_batch(b, replace),
+                    Err(e) if crate::api::is_auth_error(&e) => self.fail_auth(e),
                     Err(e) => {
                         self.error(format!("Не удалось получить треки волны: {e}"));
                         self.wave.retry_at = Some(Instant::now() + Duration::from_secs(5));
                     }
                 }
             }
-            Msg::Audio { gen, res } => {
-                if gen == self.gen {
+            Msg::Audio { gen, request, res } => {
+                if gen == self.gen && request == self.download_request {
                     match res {
                         Ok(b) => self.play_loaded(b),
                         Err(e) => self.on_load_error(e),
@@ -552,6 +584,29 @@ impl Engine {
         true
     }
 
+    fn update_api(&mut self, api: Api) {
+        if let Some(session) = &self.ynison.session {
+            session.update_token(api.token());
+        }
+        self.api = Some(api);
+        self.errors_in_row = 0;
+        if matches!(self.sh().status, Status::Failed(_)) {
+            let mut s = self.sh();
+            s.status = Status::Ready;
+            s.error = None;
+        }
+        if self.q.is_wave() && (self.wave.fetching || self.wave.starting || self.q.current.is_none()) {
+            self.wave.batch_gen = self.wave.batch_gen.wrapping_add(1);
+            self.wave.fetching = false;
+            self.fetch_batch();
+        }
+        if !self.loaded && self.q.current.is_some() {
+            self.sh().loading = true;
+            self.prefetching = None;
+            self.start_download();
+        }
+    }
+
     pub(super) fn cmd(&mut self, c: Cmd) {
         if matches!(c, Cmd::PlayList { .. } | Cmd::Next | Cmd::Prev | Cmd::Jump(_) | Cmd::Wave(_) | Cmd::TuneWave(_)
             | Cmd::Seek(_) | Cmd::Resume | Cmd::Pause | Cmd::PlayPause | Cmd::Shuffle(_) | Cmd::Enqueue { .. } | Cmd::Repeat(_)) {
@@ -593,6 +648,13 @@ impl Engine {
                     let _ = tx.send(Msg::Account(generation, api.account()));
                 });
             }
+            Cmd::UpdateToken(token) => {
+                if self.uid.is_empty() {
+                    self.cmd(Cmd::Login(token));
+                    return;
+                }
+                self.update_api(Api::new(&token));
+            }
             Cmd::Logout => {
                 self.account_retry = None;
                 self.reset();
@@ -608,6 +670,7 @@ impl Engine {
                 s.status = Status::LoggedOut;
                 s.login.clear();
                 s.uid.clear();
+                s.has_plus = false;
             }
             Cmd::Resume => self.resume(),
             Cmd::Leave(done) => self.leave(done),

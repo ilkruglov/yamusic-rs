@@ -250,10 +250,10 @@ impl Ctx {
     fn save_entity_like(net: Net, kind: &'static str, id: String, key: String, title: String, sent: bool, subscription: Option<(String, Option<String>)>) {
         std::thread::spawn(move || {
             let result = net.api.like_entity(&net.uid, kind, &id, !sent);
-            if result.is_ok() { net.refresh("collection"); }
             let _ = slint::invoke_from_event_loop(move || with_ctx(|c| {
                 let mut st = c.st.borrow_mut();
-                if !st.net.as_ref().is_some_and(|active| active.same_session(&net)) { return; }
+                let Some(net) = st.net.clone().filter(|active| active.same_session(&net)) else { return };
+                if result.is_ok() { net.refresh("collection"); }
                 let request = (kind, id.clone());
                 if result.is_ok() { st.collection.saved_entities.insert((kind, key.clone()), sent); }
                 let Some(pending) = st.collection.entity_likes.get_mut(&request) else { return };
@@ -302,8 +302,8 @@ impl Ctx {
             let result = if dislike { net.api.dislike_artist(&net.uid, &id, remove) }
                 else { net.api.like_entity(&net.uid, "artists", &id, remove) };
             let _ = slint::invoke_from_event_loop(move || with_ctx(|c| {
-                if !c.same_session(&net) { return; }
                 let mut st = c.st.borrow_mut();
+                let Some(net) = st.net.clone().filter(|active| active.same_session(&net)) else { return };
                 if result.is_ok() { st.artist.saved_artist_marks.insert(id.clone(), sent); }
                 let saved = st.artist.saved_artist_marks.get(&id).copied().unwrap_or_else(|| st.remote_artist_mark(&id));
                 let Some(pending) = st.artist.pending_artist_marks.get_mut(&id) else { return };

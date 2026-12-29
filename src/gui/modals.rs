@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use slint::{ComponentHandle, Image, ModelRc, SharedString, VecModel};
 use state::ListDownload;
-use yamusic_core::api::Track;
+use yamusic_core::api::{auth::RefreshError, Api, Track};
 use yamusic_core::config::{log, Config};
 use yamusic_core::data::net_store::Data;
 use yamusic_core::data::save::{list_dir, saved_already, Naming};
@@ -89,6 +89,11 @@ impl Ctx {
     fn login_done(self: &Rc<Self>, t: yamusic_core::api::auth::Token) {
         {
             let mut st = self.st.borrow_mut();
+            st.auth_gen = st.auth_gen.wrapping_add(1);
+            st.refreshing_token = false;
+            st.auth_expired = false;
+            st.refresh_retry = None;
+            st.last_refresh_check = Some(Instant::now());
             st.cfg.token = Some(t.access.clone());
             if t.refresh.is_some() {
                 st.cfg.refresh_token = t.refresh;
@@ -106,63 +111,151 @@ impl Ctx {
     /// Токен живёт около года: за месяц до конца продлеваем его в фоне.
     pub(super) fn refresh_token_if_needed(self: &Rc<Self>) {
         let (refresh, expires) = {
-            let st = self.st.borrow();
+            let mut st = self.st.borrow_mut();
+            st.last_refresh_check = Some(Instant::now());
+            if st.refreshing_token || st.refresh_retry.is_some() {
+                return;
+            }
             (st.cfg.refresh_token.clone(), st.cfg.token_expires)
         };
         let (Some(refresh), Some(expires)) = (refresh, expires) else { return };
         if expires > yamusic_core::config::now_secs() + 30 * 86400 {
             return;
         }
-        std::thread::spawn(move || match yamusic_core::api::auth::refresh(&refresh) {
-            Ok(t) => {
-                let _ = slint::invoke_from_event_loop(move || {
-                    with_ctx(|c| {
-                        let mut st = c.st.borrow_mut();
-                        st.cfg.token = Some(t.access);
-                        if t.refresh.is_some() {
-                            st.cfg.refresh_token = t.refresh;
-                        }
-                        st.cfg.token_expires = t.expires_in.map(|s| yamusic_core::config::now_secs() + s);
-                        st.cfg.save();
-                    })
-                });
+        self.start_token_refresh(refresh, false);
+    }
+
+    /// Токен истёк или отозван (HTTP 401): пробуем продлить по refresh_token, иначе сбрасываем сессию.
+    pub(super) fn handle_auth_expired(self: &Rc<Self>) {
+        if self.ui().global::<App>().get_logged_out() {
+            return;
+        }
+        let refresh = {
+            let mut st = self.st.borrow_mut();
+            st.auth_expired = true;
+            if st.refreshing_token || st.refresh_retry.is_some_and(|at| Instant::now() < at) {
+                return;
             }
-            Err(e) => log(format!("продление токена: {e}")),
+            st.cfg.refresh_token.clone()
+        };
+        if let Some(refresh) = refresh {
+            self.start_token_refresh(refresh, true);
+        } else {
+            self.clear_session(false);
+        }
+    }
+
+    fn start_token_refresh(self: &Rc<Self>, refresh: String, expired: bool) {
+        let auth_gen = {
+            let mut st = self.st.borrow_mut();
+            if st.refreshing_token {
+                st.auth_expired |= expired;
+                return;
+            }
+            st.refreshing_token = true;
+            st.refresh_retry = None;
+            st.auth_expired |= expired;
+            st.auth_gen
+        };
+        std::thread::spawn(move || {
+            let res = yamusic_core::api::auth::refresh(&refresh);
+            let _ = slint::invoke_from_event_loop(move || {
+                with_ctx(|c| c.finish_token_refresh(auth_gen, res));
+            });
         });
     }
 
+    fn finish_token_refresh(self: &Rc<Self>, auth_gen: u64, res: Result<yamusic_core::api::auth::Token, RefreshError>) {
+        let was_expired = {
+            let mut st = self.st.borrow_mut();
+            if st.auth_gen != auth_gen {
+                return;
+            }
+            st.refreshing_token = false;
+            std::mem::take(&mut st.auth_expired)
+        };
+        match res {
+            Ok(t) => {
+                let (has_net, uid) = {
+                    let mut st = self.st.borrow_mut();
+                    st.cfg.token = Some(t.access.clone());
+                    if t.refresh.is_some() {
+                        st.cfg.refresh_token = t.refresh;
+                    }
+                    st.cfg.token_expires = t.expires_in.map(|s| yamusic_core::config::now_secs() + s);
+                    st.cfg.save();
+                    st.playback.error = None;
+                    let has_net = st.net.is_some();
+                    if let Some(net) = &st.net {
+                        st.net = Some(net.renewed(Api::new(&t.access)));
+                    }
+                    (has_net, st.uid.clone())
+                };
+                if has_net && !uid.is_empty() {
+                    self.player.send(Cmd::UpdateToken(t.access));
+                    self.refresh();
+                } else {
+                    self.player.send(Cmd::Login(t.access));
+                }
+            }
+            Err(RefreshError::Rejected) if was_expired => self.clear_session(false),
+            Err(_) if was_expired => {
+                self.st.borrow_mut().refresh_retry = Some(Instant::now() + Duration::from_secs(30));
+                log("продление входа временно недоступно, повтор через 30 с");
+            }
+            Err(_) => log("не удалось заранее продлить вход"),
+        }
+    }
+
     fn logout(self: &Rc<Self>) {
+        self.clear_session(true);
+    }
+
+    fn clear_session(self: &Rc<Self>, revoke: bool) {
         self.player.send(Cmd::Logout);
         {
             let mut st = self.st.borrow_mut();
-            if let Some(token) = st.cfg.token.clone() {
-                std::thread::spawn(move || match yamusic_core::api::auth::revoke(&token) {
-                    Ok(()) => log("выход: токен отозван"),
-                    Err(e) => log(format!("выход: токен не отозван: {e}")),
-                });
+            if revoke {
+                if let Some(token) = st.cfg.token.clone() {
+                    std::thread::spawn(move || match yamusic_core::api::auth::revoke(&token) {
+                        Ok(()) => log("выход: токен отозван"),
+                        Err(e) => log(format!("выход: токен не отозван: {e}")),
+                    });
+                }
             }
             st.cfg.forget_token();
             st.cfg.forget_refresh();
             st.cfg.token_expires = None;
             st.cfg.save();
-            st.net = None;
-            st.started = false;
-            st.plus_warned = false;
-            st.likes_private = false;
-            st.uid.clear();
-            st.collection.pins.clear();
-            st.collection.liked_playlists.clear();
-            st.collection.liked_albums.clear();
-            st.collection.entity_likes.clear();
-            st.collection.saved_entities.clear();
-            st.artist = Default::default();
-            st.wave = Default::default();
-            st.collection.playlist_card_menu = None;
-            st.nav.history.clear();
-            st.nav.forward.clear();
+            st.reset_session();
         }
+        self.tracks.set_vec(Vec::new());
+        self.list_window.set((0, self.list_window.get().1));
         let ui = self.ui();
         let app = ui.global::<App>();
+        app.set_less_ai(false);
+        yamusic_core::api::LESS_AI.store(false, std::sync::atomic::Ordering::Relaxed);
+        app.set_list_count(0);
+        app.set_list_first(0);
+        app.set_search_text(SharedString::new());
+        app.set_search_tracks_only(false);
+        app.set_searching(false);
+        app.set_results_loading(false);
+        app.set_search_history(ModelRc::default());
+        app.set_search_history_rows(ModelRc::default());
+        app.set_search_suggest(ModelRc::default());
+        app.set_suggest_open(false);
+        app.set_suggest_best(Default::default());
+        app.set_suggest_texts(ModelRc::default());
+        app.set_search_mixes(ModelRc::default());
+        app.set_search_missed(ModelRc::default());
+        app.set_search_newpl(ModelRc::default());
+        app.set_search_chart(ModelRc::default());
+        app.set_sr_artists(ModelRc::default());
+        app.set_sr_albums(ModelRc::default());
+        app.set_sr_playlists(ModelRc::default());
+        app.set_sr_tracks(ModelRc::default());
+        self.release_chart();
         app.set_wheel(ModelRc::default());
         app.set_wave_settings(ModelRc::default());
         app.set_wave_settings_open(false);
@@ -172,6 +265,15 @@ impl Ctx {
         app.set_avatar(Image::default());
         app.set_pins(ModelRc::default());
         app.set_fullscreen(false);
+        app.set_queue(ModelRc::default());
+        app.set_cover(Image::default());
+        app.set_cutout(Image::default());
+        app.set_has_cutout(false);
+        app.set_has_track(false);
+        app.set_playing(false);
+        app.set_title(SharedString::new());
+        app.set_artists(SharedString::new());
+        app.set_plus(false);
         self.navigate(Page::Wave, None, false);
         self.login_start();
     }
@@ -260,6 +362,7 @@ impl Ctx {
             "skin:modern" | "skin:classic" => {
                 let classic = id == "skin:classic";
                 app.set_classic(classic);
+                app.set_quality(super::player_ui::quality_value(classic, self.st.borrow().cfg.quality) as i32);
                 yamusic_core::api::CLASSIC.store(classic, Ordering::Relaxed);
                 super::shell::rescale(&ui, true);
                 let mut st = self.st.borrow_mut();
@@ -425,36 +528,32 @@ impl Ctx {
         self.warn_no_plus();
         std::thread::spawn(move || {
             let names = legacy_names(std::slice::from_ref(&t), Naming::Plain);
-            match save_track(&api, &dir, &t, &names, flac, &AtomicBool::new(false)) {
-                Ok(p) => {
-                    let _ = slint::invoke_from_event_loop(move || {
-                        with_ctx(|c| {
-                            c.set_track_dl_state(&tid, 1);
-                            c.toast_saved(&p);
-                        })
-                    });
+            let result = save_track(&api, &dir, &t, &names, flac, &AtomicBool::new(false));
+            let saved = result.is_ok() || saved_already(&dir, &t, Naming::Plain);
+            let _ = slint::invoke_from_event_loop(move || with_ctx(|c| {
+                if !c.same_session(&net) { return; }
+                c.set_track_dl_state(&tid, i32::from(saved));
+                match result {
+                    Ok(p) => c.toast_saved(&p),
+                    Err(e) => c.toast(format!("Не удалось скачать: {e}")),
                 }
-                Err(e) => {
-                    let saved = saved_already(&dir, &t, Naming::Plain);
-                    let _ = slint::invoke_from_event_loop(move || with_ctx(|c| c.set_track_dl_state(&tid, i32::from(saved))));
-                    net.say(format!("Не удалось скачать: {e}"));
-                }
-            }
+            }));
         });
     }
 
     /// Скачать список в «Музыка/Яндекс Музыка/<папка>», по одному треку, с прогрессом.
     /// Скачать треки в папку с названием списка.
-    pub(super) fn download_list(self: &Rc<Self>, title: String, tracks: Vec<Track>) {
+    pub(super) fn download_list(self: &Rc<Self>, key: String, title: String, tracks: Vec<Track>) {
         let (folder, naming) = list_dir(None, &title);
-        self.download_tracks(folder, naming, tracks);
+        self.download_tracks(key, folder, naming, tracks);
     }
 
-    fn download_tracks(self: &Rc<Self>, folder: std::path::PathBuf, naming: Naming, tracks: Vec<Track>) {
+    fn download_tracks(self: &Rc<Self>, list_key: String, folder: std::path::PathBuf, naming: Naming, tracks: Vec<Track>) {
         if tracks.is_empty() {
             return;
         }
-        if let Some(stop) = self.st.borrow().download_stop() {
+        let Some(net) = self.st.borrow().net.clone() else { return };
+        if let Some(stop) = self.st.borrow().list.download.as_ref().and_then(|d| d.stop_for(&net.uid, Some(&list_key))) {
             stop.store(true, Ordering::Relaxed);
             return;
         }
@@ -462,9 +561,7 @@ impl Ctx {
             self.toast("Скачивание уже идёт");
             return;
         }
-        let Some(net) = self.st.borrow().net.clone() else { return };
         let stop = Arc::new(AtomicBool::new(false));
-        let Some(list_key) = self.st.borrow().list.key.clone() else { return };
         let total = tracks.len();
         self.st.borrow_mut().list.download = Some(ListDownload {
             list_key: ListDownload::key(&net.uid, &list_key),
@@ -480,11 +577,14 @@ impl Ctx {
         let api = net.api.clone();
         let dir = music_dir(&self.st.borrow().cfg).join(folder);
         let flac = self.st.borrow().cfg.download_flac;
-        let report = |done: usize, active: Option<String>, mark: Option<(String, i32)>| {
+        let owner = stop.clone();
+        let report = move |done: usize, active: Option<String>, mark: Option<(String, i32)>| {
+            let owner = owner.clone();
             let _ = slint::invoke_from_event_loop(move || {
                 with_ctx(|c| {
                     let same = {
                         let mut st = c.st.borrow_mut();
+                        if !st.list.download.as_ref().is_some_and(|d| Arc::ptr_eq(&d.stop, &owner)) { return; }
                         let same = st.list.download.as_ref().is_some_and(|d| d.matches(&st.uid, st.list.key.as_deref()));
                         if let Some(d) = &mut st.list.download {
                             d.done = done;
@@ -537,10 +637,12 @@ impl Ctx {
             } else {
                 format!("Скачано {ok} из {total}, не удалось {failed}: {}", dir.display())
             });
-            let _ = slint::invoke_from_event_loop(|| {
+            let owner = stop;
+            let _ = slint::invoke_from_event_loop(move || {
                 with_ctx(|c| {
                     let (same, active) = {
                         let mut st = c.st.borrow_mut();
+                        if !st.list.download.as_ref().is_some_and(|d| Arc::ptr_eq(&d.stop, &owner)) { return; }
                         let same = st.list.download.as_ref().is_some_and(|d| d.matches(&st.uid, st.list.key.as_deref()));
                         let active = st.list.download.take().and_then(|d| d.active_id);
                         (same, active)
@@ -574,7 +676,8 @@ pub(super) fn bind(app: &App) {
             let Some(data) = c.list() else { return };
             let Data::List(l) = &*data else { return };
             let (folder, naming) = list_dir(l.album.as_ref().map(|a| a.artists.as_str()), &l.title);
-            c.download_tracks(folder, naming, l.tracks.clone());
+            let Some(key) = c.st.borrow().list.key.clone() else { return };
+            c.download_tracks(key, folder, naming, l.tracks.clone());
         })
     });
 }

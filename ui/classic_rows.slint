@@ -83,6 +83,7 @@ export component ClassicTrack inherits Rectangle {
     in property <int> trend;
     in property <string> block;
     in property <int> index;
+    property <string> row-key: root.block == "list" ? "\{root.index}:" + root.item.id : "";
     callback play;
     callback like;
 
@@ -111,6 +112,7 @@ export component ClassicTrack inherits Rectangle {
     if place != "": PlaceMark { x: root.pad-l; y: 0; pos: root.place; trend: root.trend; }
 
     if numbered && !hot && !current: ClassicLabel {
+        selection-key: root.row-key;
         x: 0.8px;
         width: 40px;
         text: root.number;
@@ -150,6 +152,7 @@ export component ClassicTrack inherits Rectangle {
         width: root.title-w;
         alignment: start;
         if root.item.date != "": ClassicLabel {
+            selection-key: root.row-key;
             text: root.item.date + "  ";
             vertical-alignment: center;
             font-family: Classic.font;
@@ -157,6 +160,7 @@ export component ClassicTrack inherits Rectangle {
             color: Classic.gray;
         }
         ClassicLabel {
+            selection-key: root.row-key;
             max-width: self.preferred-width;
             text: root.item.title;
             overflow: elide;
@@ -166,6 +170,7 @@ export component ClassicTrack inherits Rectangle {
             color: root.item.available ? Classic.fg : Classic.gray;
         }
         if root.item.version != "": ClassicLabel {
+            selection-key: root.row-key;
             max-width: self.preferred-width;
             text: " " + root.item.version;
             overflow: elide;
@@ -181,6 +186,7 @@ export component ClassicTrack inherits Rectangle {
     }
 
     artist-links := ArtistLinks {
+        selection-key: root.row-key;
         visible: !numbered && root.item.artist-names.length > 0;
         x: root.lead + root.flex / 2 + 18.8px;
         y: 15px;
@@ -204,6 +210,7 @@ export component ClassicTrack inherits Rectangle {
         clicked => { App.row-open-artist(root.block, root.index, 0); }
     }
     if !numbered && root.item.artist-names.length == 0: ClassicLabel {
+        selection-key: root.row-key;
         x: root.lead + root.flex / 2 + 18.8px;
         width: min(self.preferred-width, root.flex / 4 - 20px);
         text: root.item.artists;
@@ -223,6 +230,7 @@ export component ClassicTrack inherits Rectangle {
         clicked => { App.row-open-album(root.block, root.index); }
     }
     if !numbered: ClassicLabel {
+        selection-key: root.row-key;
         x: root.lead + root.flex * 3 / 4 + 19px;
         width: min(self.preferred-width, root.flex / 4 - 24px);
         text: root.item.album;
@@ -240,6 +248,7 @@ export component ClassicTrack inherits Rectangle {
         colorize: Classic.gray;
     }
     if !hot: ClassicLabel {
+        selection-key: root.row-key;
         x: root.width - 48.4px;
         width: 56px;
         text: root.item.duration;

@@ -311,6 +311,7 @@ component Poster inherits Rectangle {
                 App.seek(root.drag * App.duration);
                 root.drag = -1;
             }
+            if e.kind == PointerEventKind.cancel { root.drag = -1; }
         }
         moved => {
             if self.pressed {

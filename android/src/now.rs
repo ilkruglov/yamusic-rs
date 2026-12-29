@@ -55,10 +55,10 @@ fn with<R>(f: impl FnOnce(&mut State) -> R) -> Option<R> {
 }
 
 /// Ответ из фонового потока: применить, только если трек всё ещё тот же.
-fn deliver<T: Send + 'static>(id: String, res: api::Res<T>, what: &'static str, f: impl FnOnce(&mut State, &App, T) + Send + 'static) {
+fn deliver<T: Send + 'static>(api: Arc<Api>, id: String, res: api::Res<T>, what: &'static str, f: impl FnOnce(&mut State, &App, T) + Send + 'static) {
     let _ = slint::invoke_from_event_loop(move || {
         with(|s| match res {
-            Ok(v) if s.track.as_ref().is_some_and(|t| t.id == id) => {
+            Ok(v) if Arc::ptr_eq(&s.api, &api) && s.track.as_ref().is_some_and(|t| t.id == id) => {
                 if let Some(ui) = s.ui.upgrade() {
                     f(s, &ui, v);
                 }
@@ -67,6 +67,21 @@ fn deliver<T: Send + 'static>(id: String, res: api::Res<T>, what: &'static str, 
             Err(e) => log(format!("{what}: {e}")),
         });
     });
+}
+
+pub(crate) fn clear(ui: &App) {
+    NOW.with(|n| n.borrow_mut().take());
+    PLAYING.with(|p| p.borrow_mut().clear());
+    let now = ui.global::<Now>();
+    now.set_has_track(false);
+    now.set_title("".into());
+    now.set_explicit(false);
+    now.set_status("".into());
+    now.set_progress(0.0);
+    now.set_playing(false);
+    now.set_playlists(ModelRc::default());
+    now.set_devices(ModelRc::default());
+    now.set_toast("".into());
 }
 
 pub fn start(ui: &App, api: Arc<Api>, images: Images) {
@@ -103,6 +118,7 @@ pub fn set_uid(uid: &str) {
             let disliked = api.disliked_artists(&uid);
             let _ = slint::invoke_from_event_loop(move || {
                 with(|s| {
+                    if !Arc::ptr_eq(&s.api, &api) { return; }
                     match liked {
                         Ok(a) => {
                             s.liked_artists = a.into_iter().map(|a| a.id).collect();
@@ -126,7 +142,8 @@ fn load_playlists(s: &State) {
         let res = api.playlists(&uid);
         let _ = slint::invoke_from_event_loop(move || {
             with(|s| match res {
-                Ok(list) => s.set_playlists(list),
+                Ok(list) if Arc::ptr_eq(&s.api, &api) => s.set_playlists(list),
+                Ok(_) => {}
                 Err(e) => log(format!("плейлисты: {e}")),
             });
         });
@@ -188,7 +205,7 @@ pub fn track_changed(track: Option<&Track>) {
             let (api, id) = (s.api.clone(), t.id.clone());
             std::thread::spawn(move || {
                 let res = api.lyrics(&id);
-                deliver(id, res, "текст песни", |s, ui, l| {
+                deliver(api, id, res, "текст песни", |s, ui, l| {
                     let lines: Vec<slint::SharedString> = if l.synced.is_empty() {
                         l.text.iter().map(|x| x.as_str().into()).collect()
                     } else {
@@ -207,14 +224,14 @@ pub fn track_changed(track: Option<&Track>) {
             let (api, id) = (s.api.clone(), t.id.clone());
             std::thread::spawn(move || {
                 let res: api::Res<Vec<_>> = Ok(artists.iter().filter_map(|a| api.artist_brief(a).ok()).collect());
-                deliver(id, res, "исполнители трека", |s, ui, list| s.set_artists(ui, list));
+                deliver(api, id, res, "исполнители трека", |s, ui, list| s.set_artists(ui, list));
             });
         }
 
         let (api, id) = (s.api.clone(), t.id.clone());
         std::thread::spawn(move || {
             let res = api.similar_tracks(&id);
-            deliver(id, res, "похожие треки", |s, ui, list| s.set_similar(ui, list));
+            deliver(api, id, res, "похожие треки", |s, ui, list| s.set_similar(ui, list));
         });
     });
 }
@@ -251,12 +268,12 @@ pub fn load_devices() {
             now.set_devices_loading(true);
             now.set_devices_hint("".into());
         }
-        let token = s.api.token().to_string();
+        let api = s.api.clone();
         std::thread::spawn(move || {
-            let res = api::ynison::devices(&token, &api::ynison::device_id());
+            let res = api::ynison::devices(api.token(), &api::ynison::device_id());
             let _ = slint::invoke_from_event_loop(move || {
                 with(|s| {
-                    if s.devices_seq != seq {
+                    if !Arc::ptr_eq(&s.api, &api) || s.devices_seq != seq {
                         return;
                     }
                     let Some(ui) = s.ui.upgrade() else { return };

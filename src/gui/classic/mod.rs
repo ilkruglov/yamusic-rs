@@ -220,7 +220,9 @@ impl Ctx {
         let Some(net) = self.st.borrow().net.clone() else { return };
         std::thread::spawn(move || {
             let Ok((best, texts)) = net.api.search_suggest(text.trim()) else { return };
-            let _ = slint::invoke_from_event_loop(move || with_ctx(|c| c.show_suggest(&text, best, texts)));
+            let _ = slint::invoke_from_event_loop(move || with_ctx(|c| {
+                if c.same_session(&net) { c.show_suggest(&text, best, texts); }
+            }));
         });
     }
 
@@ -235,15 +237,19 @@ impl Ctx {
         app.set_suggest_texts(ModelRc::from(Rc::new(VecModel::from(texts.into_iter().map(SharedString::from).collect::<Vec<_>>()))));
         app.set_suggest_open(true);
         if let Some(uri) = best.as_ref().and_then(|b| b.covers.first()) {
-            let (size, weak, title) = (self.size_for(40.0), self.ui.clone(), app.get_suggest_best().title);
-            self.images.get(&pic(uri, size), size, move |img| {
-                let Some(ui) = weak.upgrade() else { return };
-                let mut item = ui.global::<App>().get_suggest_best();
+            let size = self.size_for(40.0);
+            let title = app.get_suggest_best().title;
+            let auth_gen = self.st.borrow().auth_gen;
+            self.images.get(&pic(uri, size), size, move |img| with_ctx(|c| {
+                if c.st.borrow().auth_gen != auth_gen { return; }
+                let ui = c.ui();
+                let app = ui.global::<App>();
+                let mut item = app.get_suggest_best();
                 if item.title == title {
                     item.cover = img.clone();
-                    ui.global::<App>().set_suggest_best(item);
+                    app.set_suggest_best(item);
                 }
-            });
+            }));
         }
         self.st.borrow_mut().browse.cards.insert("suggest".into(), best.into_iter().collect());
     }

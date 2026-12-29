@@ -87,7 +87,7 @@ impl Ctx {
     /// Обложка строки `CoverModel`: сторона `css` — в пикселях макета.
     fn cover<T>(&self, uri: Option<&str>, css: f32, set: fn(&mut T, Image)) -> Option<covers::Cover<T>> {
         let px = self.size_for(css);
-        uri.filter(|u| !u.is_empty()).map(|u| covers::Cover { url: yamusic_core::api::pic(u, px), px, set })
+        uri.filter(|u| !u.is_empty()).map(|u| covers::Cover { url: yamusic_core::api::pic(u, px), previous_url: None, px, set })
     }
 
     fn track_item(&self, t: &Track) -> TrackItem {

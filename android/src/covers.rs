@@ -3,13 +3,22 @@
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use yamusic_core::data::images::{Ask, Loader, RgbaImage};
 
-/// Бюджет кэша обложек на телефоне.
-const BUDGET: usize = 8 << 20;
+/// Бюджет кэша обложек на телефоне. При Stop/LowMemory кэш сбрасывается целиком.
+const BUDGET: usize = 24 << 20;
 
-type Waiter = Box<dyn FnOnce(&Image)>;
+struct Waiter {
+    part: Option<Weak<()>>,
+    apply: Box<dyn FnOnce(&Image)>,
+}
+
+impl Waiter {
+    fn live(&self) -> bool {
+        self.part.as_ref().is_none_or(|part| part.strong_count() != 0)
+    }
+}
 
 struct Entry {
     image: Image,
@@ -54,15 +63,15 @@ impl Images {
 
     /// `px` — сторона в физических пикселях. Колбэк вызывается сразу, если картинка уже в кэше.
     pub fn get(&self, url: &str, px: u32, f: impl FnOnce(&Image) + 'static) {
-        self.request(url, px, Ask::Never, f)
+        self.request(url, px, None, f)
     }
 
-    /// То же, но запрос снимается `cancel_pending`, если до него не дошла очередь.
-    pub fn get_cancellable(&self, url: &str, px: u32, f: impl FnOnce(&Image) + 'static) {
-        self.request(url, px, Ask::Page, f)
+    pub(crate) fn get_for_part(&self, part: &Rc<()>, url: &str, px: u32, f: impl FnOnce(&Image) + 'static) {
+        self.request(url, px, Some(Rc::downgrade(part)), f)
     }
 
-    fn request(&self, url: &str, px: u32, ask: Ask, f: impl FnOnce(&Image) + 'static) {
+    fn request(&self, url: &str, px: u32, part: Option<Weak<()>>, f: impl FnOnce(&Image) + 'static) {
+        let ask = if part.is_some() { Ask::Page } else { Ask::Never };
         if url.trim_start_matches("https://").is_empty() {
             return;
         }
@@ -78,7 +87,7 @@ impl Images {
             return;
         }
         let first = !inner.waiting.contains_key(&key);
-        inner.waiting.entry(key.clone()).or_default().push(Box::new(f));
+        inner.waiting.entry(key.clone()).or_default().push(Waiter { part, apply: Box::new(f) });
         drop(inner);
         if !first {
             self.loader.promote(&key, ask);
@@ -94,10 +103,17 @@ impl Images {
         drop(waiters);
     }
 
-    /// Убрать из очереди отменяемые запросы, которые ещё не начали качать.
-    pub fn cancel_pending(&self) {
-        for key in self.loader.cancel_pending() {
-            self.forget(&key);
+    /// Освободить модели выгруженных строк. Один URL может быть нужен сразу нескольким частям.
+    pub(crate) fn prune(&self) {
+        let mut inner = self.inner.borrow_mut();
+        for waiters in inner.waiting.values_mut() {
+            waiters.retain(Waiter::live);
+        }
+        let keep = inner.waiting.iter().filter(|(_, list)| !list.is_empty()).map(|(key, _)| key.as_str()).collect();
+        let dropped = self.loader.cancel_pending_except(&keep);
+        // Для уже запущенных запросов сохраняем запись до done, чтобы не запускать их дважды.
+        for key in dropped {
+            inner.waiting.remove(&key);
         }
     }
 
@@ -109,9 +125,10 @@ impl Images {
 
     fn evict(inner: &mut Inner, limit: usize) {
         while inner.bytes > limit && inner.cache.len() > 1 {
-            let oldest = inner.cache.iter().min_by_key(|(_, e)| e.tick).map(|(k, _)| k.clone()).unwrap();
-            let e = inner.cache.remove(&oldest).unwrap();
-            inner.bytes -= e.bytes;
+            let Some(oldest) = inner.cache.iter().min_by_key(|(_, e)| e.tick).map(|(k, _)| k.clone()) else { break };
+            if let Some(e) = inner.cache.remove(&oldest) {
+                inner.bytes = inner.bytes.saturating_sub(e.bytes);
+            }
         }
     }
 
@@ -128,8 +145,8 @@ impl Images {
         inner.cache.insert(key, Entry { image: image.clone(), bytes, tick });
         Self::evict(&mut inner, BUDGET);
         drop(inner);
-        for w in waiters {
-            w(&image);
+        for w in waiters.into_iter().filter(Waiter::live) {
+            (w.apply)(&image);
         }
     }
 }

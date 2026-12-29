@@ -115,10 +115,39 @@ impl Loader {
 
     /// Снять из очереди отменяемые запросы и вернуть их ключи.
     pub fn cancel_pending(&self) -> Vec<String> {
+        self.cancel_pending_except(&Default::default())
+    }
+
+    /// Оставить запросы, которые ещё нужны видимым частям страницы или плееру.
+    pub fn cancel_pending_except(&self, keep: &std::collections::HashSet<&str>) -> Vec<String> {
         let (lock, _) = &*self.queue;
-        let mut q = lock.lock().unwrap();
-        let dropped: Vec<String> = q.iter().filter(|e| e.2 != Ask::Never).map(|e| e.0.clone()).collect();
-        q.retain(|e| e.2 == Ask::Never);
+        let mut dropped = Vec::new();
+        lock.lock().unwrap().retain(|(key, _, ask)| {
+            if *ask == Ask::Never || keep.contains(key.as_str()) {
+                return true;
+            }
+            dropped.push(key.clone());
+            false
+        });
         dropped
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cancel_only_discarded_parts_keeps_visible_and_permanent_covers() {
+        let loader = Loader { queue: Default::default() };
+        loader.enqueue("player".into(), 32, Ask::Never);
+        loader.enqueue("shared".into(), 32, Ask::Page);
+        for i in 0..256 {
+            loader.enqueue(format!("old-{i}"), 32, Ask::Page);
+        }
+        let dropped = loader.cancel_pending_except(&["shared"].into());
+        assert_eq!(dropped.len(), 256);
+        let queue = loader.queue.0.lock().unwrap();
+        assert_eq!(queue.iter().map(|entry| entry.0.as_str()).collect::<Vec<_>>(), ["player", "shared"]);
     }
 }

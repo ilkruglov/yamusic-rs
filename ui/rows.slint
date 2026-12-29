@@ -1,7 +1,7 @@
 // Строки: трек, заголовок блока, вкладка, позиция чарта.
 
 import { Theme } from "theme.slint";
-import { Icons, Icon, Cover, ArtistLinks, ExplicitMark, Label } from "widgets.slint";
+import { Icons, Icon, Cover, ArtistLinks, ExplicitMark, Label, Reveal } from "widgets.slint";
 import { App } from "state.slint";
 import { TrackItem, ChartRow } from "models.slint";
 
@@ -51,12 +51,25 @@ component DownloadMark inherits Rectangle {
     }
 }
 
+// Жёлтый пульсирующий кружок играющего трека (`PlayingAnimation` оригинала).
+component PlayingPulse inherits Rectangle {
+    property <float> k: App.motion ? (1 + cos(mod(animation-tick() / 700ms, 1) * 360deg)) / 2 : 0;
+    property <length> d: 8px * (1 + 0.6 * k);
+    Rectangle {
+        width: d;
+        height: d;
+        border-radius: self.width / 2;
+        background: Theme.controls-color-primary-default-enabled;
+    }
+}
+
 export component TrackRow inherits TouchArea {
     in property <TrackItem> item;
     in property <bool> current;
     // Откуда строка и её номер: по ним Rust находит трек для ссылок на альбом и исполнителя.
     in property <string> block;
     in property <int> index;
+    property <string> row-key: root.block == "list" ? "\{root.index}:" + root.item.id : "";
     // Показываем молнию только там, где её разрешила страница списка.
     in property <bool> show-best;
     property <bool> has-best-mark: root.show-best && item.best;
@@ -72,10 +85,11 @@ export component TrackRow inherits TouchArea {
     callback remove();
     height: 56px;
     in property <bool> hot: root.has-hover;
-    property <float> hover-progress: hot ? 1 : 0;
-    animate hover-progress { duration: App.motion ? Theme.duration-transition : 0ms; easing: ease; }
-    property <float> emphasis: current || hot ? 1 : 0;
-    animate emphasis { duration: App.motion ? Theme.duration-transition : 0ms; easing: ease; }
+    property <bool> show-pulse: root.current && App.playing && !root.hot;
+    hover-reveal := Reveal { on: root.hot; key: root.item.id; }
+    property <float> hover-progress: hover-reveal.k;
+    emphasis-reveal := Reveal { on: root.current || root.hot; key: root.item.id; }
+    property <float> emphasis: emphasis-reveal.k;
     in property <color> background: Theme.surface-color-primary-enabled-list;
     mouse-cursor: MouseCursor.pointer;
     clicked => { root.play(); }
@@ -106,10 +120,11 @@ export component TrackRow inherits TouchArea {
                     ? "M9 7.875H11.25V16.125H9ZM12.75 7.875H15V16.125H12.75Z"
                     : "M9.75 12V7.875H10.3125C10.3125 7.875 13.125 10.4062 16.5 11.7188V12.2812C13.125 13.5938 10.3125 16.125 10.3125 16.125H9.75Z");
             fill: #fff.transparentize(1 - root.emphasis);
-            visible: root.emphasis > 0;
+            visible: root.emphasis > 0 && !root.show-pulse;
             transform-scale: play-area.has-hover ? 1.05 : 1;
             animate transform-scale { duration: App.motion ? Theme.duration-transition : 0ms; easing: ease; }
         }
+        if root.show-pulse: PlayingPulse { }
         play-area := TouchArea {
             width: 24px; height: 24px;
             mouse-cursor: MouseCursor.pointer;
@@ -124,6 +139,7 @@ export component TrackRow inherits TouchArea {
         spacing: 4px;
         // Название — ссылка на альбом трека, как в оригинале; при наведении подчёркнуто.
         title := Label {
+            selection-key: root.row-key;
             text: item.title;
             overflow: elide;
             horizontal-stretch: 0;
@@ -148,6 +164,7 @@ export component TrackRow inherits TouchArea {
             }
         }
         if item.version != "": Label {
+            selection-key: root.row-key;
             text: item.version;
             overflow: elide;
             horizontal-stretch: 0;
@@ -161,6 +178,7 @@ export component TrackRow inherits TouchArea {
     }
     // Дата выпуска (`PodcastMeta`): «Сегодня» и «Вчера» цветом `primary-default` (`soonDate`).
     if item.date != "": Label {
+        selection-key: root.row-key;
         x: 60px;
         y: 30px;
         width: min(self.preferred-width, text-end - self.x - 8px);
@@ -172,6 +190,7 @@ export component TrackRow inherits TouchArea {
         clicked => { root.play(); }
     }
     if item.date == "" && (item.artist-names.length == 0 || root.block == ""): Label {
+        selection-key: root.row-key;
         x: 60px;
         y: 30px;
         width: min(self.preferred-width, text-end - self.x - 8px);
@@ -183,6 +202,7 @@ export component TrackRow inherits TouchArea {
         clicked => { root.play(); }
     }
     if item.date == "" && item.artist-names.length > 0 && root.block != "": ArtistLinks {
+        selection-key: root.row-key;
         x: 60px;
         y: 29px;
         height: 18px;
@@ -245,6 +265,7 @@ export component TrackRow inherits TouchArea {
         }
     }
     Label {
+        selection-key: root.row-key;
         visible: root.hover-progress < 1;
         x: parent.width - 28px - self.width / 2;
         y: 20px;
@@ -349,21 +370,29 @@ export component AlbumTrackRow inherits Rectangle {
     in property <string> pos;
     in property <string> block;
     in property <int> index;
+    property <string> row-key: root.block == "list" ? "\{root.index}:" + root.item.id : "";
     callback play();
     callback like();
     height: 56px;
     border-radius: Theme.radius-size-m;
     in property <bool> hot: ta.has-hover || like-ta.has-hover || more-ta.has-hover || title.has-hover || version-hover;
+    property <bool> show-pulse: root.current && App.playing && !root.hot;
     property <bool> version-hover;
     background: current || hot ? Theme.controls-color-secondary-default-disabled : transparent;
     ta := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.play(); } }
-    if hot || current: Icon {
+    if root.show-pulse: PlayingPulse {
+        x: 8px;
+        width: 28px;
+        height: 28px;
+    }
+    if (hot || current) && !root.show-pulse: Icon {
         x: 8px;
         source: current && App.can-pause ? Icons.pause-filled-xs : Icons.play-filled-xs;
         size: 28px;
         colorize: Theme.controls-color-primary-text-enabled;
     }
     if !hot && !current: Label {
+        selection-key: root.row-key;
         x: 8px;
         width: 28px;
         horizontal-alignment: center;
@@ -378,6 +407,7 @@ export component AlbumTrackRow inherits Rectangle {
         spacing: 4px;
         // Название открывает карточку трека справа, как в оригинале (#189).
         title := Label {
+            selection-key: root.row-key;
             text: item.title;
             overflow: elide;
             horizontal-stretch: 0;
@@ -395,6 +425,7 @@ export component AlbumTrackRow inherits Rectangle {
             }
         }
         if item.version != "": Label {
+            selection-key: root.row-key;
             text: item.version;
             horizontal-stretch: 0;
             vertical-alignment: center;
@@ -436,6 +467,7 @@ export component AlbumTrackRow inherits Rectangle {
         }
     }
     if !hot: Label {
+        selection-key: root.row-key;
         x: parent.width - 18px - self.width;
         text: item.duration;
         font-size: Theme.font-size-label-m;

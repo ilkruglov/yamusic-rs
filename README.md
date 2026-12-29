@@ -4,7 +4,7 @@
 
 # Яндекс Музыка RS
 
-Форк с ASIO для Windows на базе [yamusic-rs v1.2.2](https://github.com/SpolzerMod/yamusic-rs/tree/v1.2.2).
+Форк с ASIO для Windows на базе [yamusic-rs от 28 декабря 2026 года](https://github.com/SpolzerMod/yamusic-rs/tree/53245202b7b4c1c256ee0242247d691156afdb0c).
 
 **Русский** · [English](README.en.md)
 
@@ -200,9 +200,21 @@ RS — обычная программа: интерфейс на [Slint](https:
 
 «Настройки → Интерфейс → Классический». Вход, коллекция и настройки у обоих оформлений общие.
 
+#### Как включить FLAC?
+
+Выберите «Превосходное» в настройках качества или включите HQ в классическом оформлении.
+Если вы пользовались HQ раньше, проверьте настройку после обновления. Плеер сохраняет прежний выбор.
+При недоступности FLAC плеер запрашивает другой формат. Выбор ASIO сам по себе не меняет качество записи.
+
 #### Можно запускать сразу в трее?
 
 Да, `yamusic-rs.exe --tray`. Второй запуск не открывает вторую копию, а показывает уже открытое окно.
+
+#### Нет звука на Linux
+
+Звук идёт через ALSA, а на PipeWire и PulseAudio карту занимает сервер звука, и ALSA-«default» в неё
+не открывается. Тогда RS берёт выход самого сервера: плагин pipewire или pulse. Если не открылся
+ни один, нужен пакет `pipewire-alsa` (`pulseaudio-alsa` для PulseAudio).
 
 #### Что-то сломалось
 
@@ -216,8 +228,7 @@ RS — обычная программа: интерфейс на [Slint](https:
 Если дело в безопасности токена или обновлений, пишите не в issue, а через
 [Report a vulnerability](https://github.com/SpolzerMod/yamusic-rs/security/advisories/new).
 
-Хотите прислать код — всё про сборку и pull request в [CONTRIBUTING.md](CONTRIBUTING.md), задачи
-попроще помечены [good first issue](https://github.com/SpolzerMod/yamusic-rs/labels/good%20first%20issue).
+Автор исходного проекта больше не принимает pull request. Инструкции для этого форка есть в [CONTRIBUTING.md](CONTRIBUTING.md).
 
 RS бесплатный и без рекламы. Если пригодился, можно поддержать через
 [CloudTips](https://pay.cloudtips.ru/p/befb620d) или просто поставить звезду.
@@ -238,7 +249,6 @@ cargo run-fast
 ```
 
 Нужен Rust 1.95+, на Windows ещё Build Tools с C++, на Linux компилятор C и заголовки библиотек.
-Подробно — в [CONTRIBUTING.md](CONTRIBUTING.md).
 
 - `crates/core` — ядро без интерфейса: API Яндекса, плеер, звук, кэш и настройки;
 - `src/` и `ui/` — окно для Windows и Linux;

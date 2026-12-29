@@ -4,7 +4,7 @@
 
 # Yandex Music RS
 
-Windows fork with ASIO based on [yamusic-rs v1.2.2](https://github.com/SpolzerMod/yamusic-rs/tree/v1.2.2).
+Windows fork with ASIO based on [yamusic-rs as of December 28, 2026](https://github.com/SpolzerMod/yamusic-rs/tree/53245202b7b4c1c256ee0242247d691156afdb0c).
 
 [Русский](README.md) · **English**
 
@@ -198,9 +198,22 @@ takes 100–150 MB.
 
 Settings → Interface → Classic. Sign-in, collection and settings are shared between the two looks.
 
+#### How do I enable FLAC?
+
+Choose Excellent in the quality settings or turn on HQ in the classic player.
+If you used HQ previously, check the setting after updating. The player keeps your saved selection.
+It requests another format when FLAC is unavailable. Selecting ASIO alone does not change the recording quality.
+
 #### Can it start in the tray?
 
 Yes, `yamusic-rs.exe --tray`. A second launch doesn't open a second copy, it shows the open window.
+
+#### No sound on Linux
+
+The sound goes through ALSA, and on PipeWire and PulseAudio the sound server takes the card, so
+ALSA's "default" cannot be opened. RS then takes the output of the server itself: the pipewire or
+the pulse plugin. If none of them opens, the `pipewire-alsa` package is needed
+(`pulseaudio-alsa` for PulseAudio).
 
 #### Something broke
 
@@ -208,14 +221,13 @@ The log is in `%APPDATA%\yamusic-rs\log.txt`, on Linux in `~/.config/yamusic-rs/
 Yandex API is unofficial and changes sometimes. Open an [issue](https://github.com/SpolzerMod/yamusic-rs/issues/new/choose),
 the form tells you what to attach. Questions go to [discussions](https://github.com/SpolzerMod/yamusic-rs/discussions/categories/q-a).
 
-## Contributing
+## How to help
 
 Found a bug or a mismatch with the original? Open an [issue](https://github.com/SpolzerMod/yamusic-rs/issues/new/choose).
 If it's about token or update security, don't use issues, use
 [Report a vulnerability](https://github.com/SpolzerMod/yamusic-rs/security/advisories/new).
 
-Want to send code? Building and pull requests are covered in [CONTRIBUTING.md](CONTRIBUTING.md),
-easier tasks are labelled [good first issue](https://github.com/SpolzerMod/yamusic-rs/labels/good%20first%20issue).
+The upstream project no longer accepts pull requests. See [CONTRIBUTING.md](CONTRIBUTING.md) for this fork's build and contribution instructions.
 
 RS is free and has no ads. If it's useful to you, you can chip in via
 [CloudTips](https://pay.cloudtips.ru/p/befb620d) or just star the repo.
@@ -236,7 +248,6 @@ cargo run-fast
 ```
 
 You need Rust 1.95+, Build Tools with C++ on Windows, a C compiler and library headers on Linux.
-Details are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 - `crates/core` — the core without UI: Yandex API, player, audio, cache and settings;
 - `src/` and `ui/` — the window for Windows and Linux;

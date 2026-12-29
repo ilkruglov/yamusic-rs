@@ -102,7 +102,7 @@ fn transition_publishes_one_consistent_snapshot_before_the_mixer_reads() {
             Mode::Auto => {
                 e.tick();
                 assert!(updates.try_recv().is_err());
-                e.handle(Msg::Audio { gen: e.gen, res: Ok(audio()) });
+                e.handle(Msg::Audio { gen: e.gen, request: e.download_request, res: Ok(audio()) });
             }
             Mode::Next => e.cmd(Cmd::Next),
             Mode::Crossfade => {
@@ -322,22 +322,6 @@ fn remote_pause_and_handoff_do_not_echo_or_write_on_leave() {
 }
 
 #[test]
-fn regression_remote_pause() {
-    let mut e = engine();
-    let (session, updates, _events) = Session::channel();
-    e.ynison.session = Some(session);
-    e.q.current = Some(track(1));
-    e.ynison.remote_load = Some(e.gen);
-    e.paused = false;
-    e.cmd(Cmd::Pause);
-    let buf = Buf::from_bytes(include_bytes!("../../../../tests/fixtures/silence.mp3"));
-    let src = Decoded::open(buf.reader()).unwrap();
-    e.play_loaded((buf, src, "MP3".into()));
-    let (_, Update::Queue(now)) = updates.try_recv().unwrap() else { panic!() };
-    assert!(now.playback.paused);
-}
-
-#[test]
 fn regression_remote_seek() {
     let mut e = engine();
     e.q.current = Some(track(1));
@@ -356,4 +340,75 @@ fn regression_remote_seek() {
     let src = Decoded::open(buf.reader()).unwrap();
     e.play_loaded((buf, src, "MP3".into()));
     assert_eq!(e.pos(), 55.0);
+}
+
+#[test]
+fn queue_edits_keep_the_position_of_the_same_occurrence() {
+    let mut e = engine();
+    e.cmd(Cmd::PlayList { source: source(), tracks: vec![track(1), track(2), track(1)], start: 0, after: After::Loop });
+    e.loaded = true;
+    e.held_pos = Some(40.0);
+    let now = e.ynison_now().unwrap();
+    let mut p = Playing {
+        entity_type: "ALBUM".into(), entity_id: "5".into(), track_ids: vec!["1".into(), "2".into(), "1".into()],
+        shuffle_indices: Some(vec![0, 2, 1]), progress_ms: 5000, index: 2, ..Playing::default()
+    };
+    keep_local_status(&now, &mut p);
+    assert_eq!(p.progress_ms, 5000);
+    p.index = 0;
+    keep_local_status(&now, &mut p);
+    assert_eq!(p.progress_ms, 40_000);
+    assert!(p.paused);
+}
+
+#[test]
+fn local_changes_during_remote_load_are_published_once() {
+    for cmd in [None, Some(Cmd::Pause), Some(Cmd::PlayPause), Some(Cmd::Repeat(Repeat::All))] {
+        let mut e = engine();
+        e.set_source(source());
+        let (session, updates, _events) = Session::channel();
+        e.ynison.session = Some(session);
+        e.q.current = Some(track(1));
+        e.ynison.remote_load = Some((e.gen, false));
+        let pause = matches!(cmd, Some(Cmd::Pause | Cmd::PlayPause));
+        e.paused = !pause;
+        let repeat = matches!(cmd, Some(Cmd::Repeat(_)));
+        if let Some(cmd) = cmd {
+            e.cmd(cmd);
+        }
+        assert!(updates.try_recv().is_err());
+        let buf = Buf::from_bytes(include_bytes!("../../../../tests/fixtures/silence.mp3"));
+        let src = Decoded::open(buf.reader()).unwrap();
+        e.play_loaded((buf, src, "MP3".into()));
+        if repeat {
+            let (_, Update::Queue(now)) = updates.try_recv().unwrap() else { panic!() };
+            assert!(now.playback.paused);
+            assert_eq!(now.repeat, Repeat::All);
+        } else if pause {
+            assert!(matches!(updates.try_recv(), Ok((_, Update::Status(Playback { paused: true, .. })))));
+        }
+        assert!(updates.try_recv().is_err());
+    }
+}
+
+#[test]
+fn remote_retry_keeps_phone_paused_when_restore_fails() {
+    let mut e = engine();
+    let (session, updates, _events) = Session::channel();
+    e.ynison.session = Some(session);
+    e.q.current = Some(track(1));
+    e.loaded = true;
+    e.paused = true;
+    e.held_pos = Some(23.0);
+    // Без буфера restore_at гарантированно вернёт false даже на машине со звуковой картой.
+    for _ in 0..2 {
+        e.remote_player(Playing {
+            track_ids: vec!["1".into()], progress_ms: 23_000, paused: false, ..Playing::default()
+        }, Change::Status);
+        assert!(e.paused);
+        assert_eq!(e.held_pos, Some(23.0));
+        assert!(matches!(updates.try_recv(), Ok((_, Update::Status(Playback { paused: true, progress_ms: 23_000, .. })))),
+            "на повторный Play телефон не получил паузу с прежней позицией");
+        assert!(updates.try_recv().is_err());
+    }
 }

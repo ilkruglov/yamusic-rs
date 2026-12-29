@@ -87,6 +87,79 @@ diff -ruN a/i-slint-core/input.rs b/i-slint-core/input.rs
      /// Return the item in the top of the stack
      fn top_item(&self) -> Option<ItemRc> {
          self.item_stack.last().and_then(|x| x.0.upgrade())
+@@ -1829,9 +1834,40 @@
+         .is_none_or(|((accepting_item, _), delaying_item)| accepting_item != delaying_item);
+     let delaying_item_still_undecided = is_move && !result.grabbed;
+     if mouse_input_state.delayed.is_some()
++        && !matches!(mouse_event, MouseEvent::Exit)
+         && !moved_outside_delaying_item
+         && (!accepted || accepted_by_other_item || delaying_item_still_undecided)
+     {
++        if is_move
++            && let Some(delaying) = mouse_input_state.top_item()
++            && let Some(swipe) = delaying.downcast::<crate::items::SwipeGestureHandler>()
++            && let Some(pos) = mouse_event.position()
++        {
++            let geom_origin = delaying.map_to_window(delaying.geometry().origin);
++            let local = pos - geom_origin.to_vector();
++            if swipe.as_pin_ref().is_unhandled_swipe(&local) {
++                swipe.as_pin_ref().cancel();
++                let saved_offset = mouse_input_state.offset;
++                let mut state = process_delayed_event(window_adapter, mouse_input_state);
++                if state.delayed.is_none() {
++                    state.offset = LogicalPoint::default();
++                    let grabbed = handle_mouse_grab(mouse_event, window_adapter, &mut state);
++                    state.offset = saved_offset;
++                    return match grabbed.event {
++                        None => MouseInputResult { state, accepted: grabbed.accepted },
++                        Some(ev) => {
++                            let res =
++                                process_mouse_input(root, menu_owner_path, &ev, window_adapter, state);
++                            MouseInputResult {
++                                state: res.state,
++                                accepted: res.accepted || grabbed.accepted,
++                            }
++                        }
++                    };
++                }
++                mouse_input_state = state;
++            }
++        }
+         // The speculative dispatch above may still have run `input_event_filter_before_children`
+         // on items in its path or observer list before we knew it would be thrown away.
+         // Queue an Exit for items absent from the retained state so their hover and tooltip
+@@ -2638,13 +2674,15 @@
+             GestureRecognitionState::Idle => {
+                 if self.primary_touch_id == Some(id) {
+                     self.primary_touch_id = None;
+-                    events.push(MouseEvent::Released {
+-                        position,
+-                        button: PointerEventButton::Left,
+-                        click_count: 0,
+-                        touch_finger_id: id + 1,
+-                        event_time: None,
+-                    });
++                    if !is_cancelled {
++                        events.push(MouseEvent::Released {
++                            position,
++                            button: PointerEventButton::Left,
++                            click_count: 0,
++                            touch_finger_id: id + 1,
++                            event_time: None,
++                        });
++                    }
+                     events.push(MouseEvent::Exit);
+                 }
+             }
+@@ -2921,7 +2959,7 @@
+
+         let evs =
+             state.process(1, pt(100.0, 200.0), TouchPhase::Cancelled, None, Default::default());
+-        assert_eq!(classify(&evs), vec![Ev::Released(100.0, 200.0), Ev::Exit]);
++        assert_eq!(classify(&evs), vec![Ev::Exit]);
+     }
+
+     #[test]
 diff -ruN a/i-slint-core/items/image.rs b/i-slint-core/items/image.rs
 --- i-slint-core/items/image.rs
 +++ i-slint-core/items/image.rs
@@ -216,6 +289,47 @@ diff -ruN a/i-slint-core/items/input_items.rs b/i-slint-core/items/input_items.r
          match event {
              MouseEvent::Pressed { position, button, touch_finger_id, .. } => {
                  self.grabbed.set(true);
+@@ -862,6 +870,10 @@
+                     .pressed_position()
+                     .apply_pin(self)
+                     .set(crate::lengths::logical_position_to_api(*position));
++                if !self.handles_any() {
++                    self.pressed.set(false);
++                    return InputEventFilterResult::ForwardAndIgnore;
++                }
+                 self.pressed.set(true);
+                 InputEventFilterResult::DelayForwarding(
+                     super::flickable::FORWARD_DELAY.as_millis() as _
+@@ -1020,6 +1032,29 @@
+         }
+     }
+
++    fn handles_any(self: Pin<&Self>) -> bool {
++        self.handle_swipe_left()
++            || self.handle_swipe_right()
++            || self.handle_swipe_up()
++            || self.handle_swipe_down()
++    }
++
++    pub(crate) fn is_unhandled_swipe(self: Pin<&Self>, position: &LogicalPoint) -> bool {
++        if !self.pressed.get() || self.swiping() || self.is_over_threshold(position) {
++            return false;
++        }
++        let pressed_pos = self.pressed_position();
++        let dx = position.x - pressed_pos.x as Coord;
++        let dy = position.y - pressed_pos.y as Coord;
++        let threshold = super::flickable::DISTANCE_THRESHOLD.get();
++        (dx.abs() > threshold
++            && !(dx < 0 as Coord && self.handle_swipe_left())
++            && !(dx > 0 as Coord && self.handle_swipe_right()))
++            || (dy.abs() > threshold
++                && !(dy < 0 as Coord && self.handle_swipe_up())
++                && !(dy > 0 as Coord && self.handle_swipe_down()))
++    }
++
+     fn is_over_threshold(self: Pin<&Self>, position: &LogicalPoint) -> bool {
+         let pressed_pos = self.pressed_position();
+         let dx = position.x - pressed_pos.x as Coord;
 diff -ruN a/i-slint-core/items/text.rs b/i-slint-core/items/text.rs
 --- i-slint-core/items/text.rs
 +++ i-slint-core/items/text.rs
@@ -522,7 +636,24 @@ diff -ruN a/i-slint-core/items/text.rs b/i-slint-core/items/text.rs
      }
  
      /// Selects the text between two byte offsets, clamped to the raw text.
-@@ -661,14 +719,19 @@
+@@ -637,9 +695,14 @@
+         self.cursor_position_byte_offset.set(crate::styled_text::raw_text_len(&self.text()) as i32);
+     }
+
+-    /// Clears the selection, leaving the cursor where it is.
++    /// A recycled row can keep keyboard focus. Negative offsets mean there is
++    /// no anchor for Shift-click until a fresh press or explicit selection.
+     pub fn clear_selection(self: Pin<&Self>) {
+-        self.anchor_position_byte_offset.set(self.cursor_position_byte_offset());
++        if self.mouse_selection.take().get().is_some() {
++            cancel_text_drag();
++        }
++        self.anchor_position_byte_offset.set(-1);
++        self.cursor_position_byte_offset.set(-1);
+     }
+
+     /// Pressing and dragging selects; a double click selects a word, a triple click a paragraph.
+@@ -661,14 +724,19 @@
          };
          match event {
              MouseEvent::Pressed {
@@ -545,16 +676,16 @@ diff -ruN a/i-slint-core/items/text.rs b/i-slint-core/items/text.rs
                  // As in a `TextInput`, the press takes the focus, which clears the selection
                  // of the item that had it. A no-op when this item has it already.
                  WindowInner::from_pub(window_adapter.window()).set_focus_item(
-@@ -676,7 +739,7 @@
+@@ -676,7 +744,7 @@
                      true,
                      FocusReason::PointerClick,
                  );
 -                let anchor = if window_adapter.window().0.context().modifiers().get().shift() {
-+                let anchor = if shift {
++                let anchor = if shift && self.anchor_position_byte_offset() >= 0 {
                      crate::styled_text::clamp_byte_offset(
                          &styled,
                          self.anchor_position_byte_offset(),
-@@ -686,14 +749,26 @@
+@@ -686,14 +754,26 @@
                  };
                  let (anchor, focus) = selection_by_unit(&styled, anchor, offset, unit);
                  set(anchor, focus);
@@ -583,7 +714,7 @@ diff -ruN a/i-slint-core/items/text.rs b/i-slint-core/items/text.rs
                  if let Some(offset) = offset_at(position) {
                      let styled = self.text();
                      let offset = crate::styled_text::clamp_byte_offset(&styled, offset as i32);
-@@ -707,7 +782,8 @@
+@@ -707,7 +787,8 @@
                  Some(InputEventResult::GrabMouse)
              }
              MouseEvent::Released { position, button: PointerEventButton::Left, .. } => {
@@ -593,7 +724,7 @@ diff -ruN a/i-slint-core/items/text.rs b/i-slint-core/items/text.rs
                  // A press released with nothing selected is a click, left to the link handling
                  // in `input_event`. (A Shift-click extends the selection without moving.)
                  let clicked = self.mouse_selection.take().get() == Some(SelectionUnit::Character)
-@@ -719,7 +795,10 @@
+@@ -719,7 +800,10 @@
                  Some(InputEventResult::EventAccepted)
              }
              MouseEvent::Exit => {
@@ -605,13 +736,21 @@ diff -ruN a/i-slint-core/items/text.rs b/i-slint-core/items/text.rs
                  Some(InputEventResult::EventIgnored)
              }
              _ => None,
-@@ -727,6 +806,285 @@
+@@ -727,6 +811,294 @@
      }
  }
  
 +crate::thread_local! {
 +    /// The text a left drag selects in, until the button is released.
 +    static DRAG: core::cell::RefCell<Option<crate::item_tree::ItemWeak>> = const { core::cell::RefCell::new(None) };
++}
++
++/// Stop a cancelled touch without turning it into a click.
++pub(crate) fn cancel_text_drag() {
++    let owner = DRAG.with(|d| d.borrow_mut().take());
++    if let Some(item) = owner.and_then(|w| w.upgrade()) {
++        with_text(&item, |text| { text.mouse_selection.take(); });
++    }
 +}
 +
 +/// The text a left drag selects in.
@@ -669,7 +808,7 @@ diff -ruN a/i-slint-core/items/text.rs b/i-slint-core/items/text.rs
 +    static GROUP: core::cell::RefCell<Option<Group>> = const { core::cell::RefCell::new(None) };
 +}
 +
-+/// The selectable texts around the one that has the focus, in tree order, and the run of them
++/// The selectable texts around the one that has the focus, in selection order, and the run of them
 +/// that is selected.
 +struct Group {
 +    owner: crate::item_tree::ItemWeak,
@@ -677,8 +816,8 @@ diff -ruN a/i-slint-core/items/text.rs b/i-slint-core/items/text.rs
 +    selected: core::ops::Range<usize>,
 +}
 +
-+/// The selectable texts shown in the `Flickable` around `item`, or in its window, in tree order.
-+fn texts_around(item: &ItemRc) -> alloc::vec::Vec<ItemRc> {
++/// The closest scroll area, or the window for items outside a scroll area.
++fn selection_scope(item: &ItemRc) -> ItemRc {
 +    let mut scope = item.clone();
 +    while let Some(parent) = scope.parent_item(crate::item_tree::ParentItemTraversalMode::StopAtPopups) {
 +        scope = parent;
@@ -686,10 +825,15 @@ diff -ruN a/i-slint-core/items/text.rs b/i-slint-core/items/text.rs
 +            break;
 +        }
 +    }
-+    selectable_texts(&scope)
++    scope
 +}
 +
-+/// The selectable texts shown in `scope`, in tree order.
++fn texts_around(item: &ItemRc) -> alloc::vec::Vec<ItemRc> {
++    selectable_texts(&selection_scope(item))
++}
++
++/// Virtualized lists reuse rows in cyclic order. Sort each scroll area separately
++/// for both drag and Ctrl+A, keeping the tree order within a line.
 +fn selectable_texts(scope: &ItemRc) -> alloc::vec::Vec<ItemRc> {
 +    let mut texts = alloc::vec::Vec::new();
 +    scope.visit_descendants(|it| {
@@ -700,6 +844,11 @@ diff -ruN a/i-slint-core/items/text.rs b/i-slint-core/items/text.rs
 +        }
 +        core::ops::ControlFlow::<()>::Continue(())
 +    });
++    for area in texts.chunk_by_mut(|a, b| selection_scope(a) == selection_scope(b)) {
++        if area.len() > 1 && selection_scope(&area[0]).downcast::<super::Flickable>().is_some() {
++            area.sort_by_cached_key(|item| window_rect(item).origin.y as i32);
++        }
++    }
 +    texts
 +}
 +
@@ -841,12 +990,11 @@ diff -ruN a/i-slint-core/items/text.rs b/i-slint-core/items/text.rs
 +    /// Stretches the selection from this text over the texts around it to `point` in the window,
 +    /// as a drag in a browser does. `false` when the point is over no other text.
 +    fn select_to(self: Pin<&Self>, self_rc: &ItemRc, point: LogicalPoint, window_adapter: &Rc<dyn WindowAdapter>) -> bool {
-+        let (texts, before) = match GROUP.with(|g| g.borrow_mut().take()) {
-+            Some(g) if g.owner == self_rc.downgrade() => {
-+                (g.texts.iter().filter_map(|t| t.upgrade()).collect(), g.selected)
-+            }
-+            _ => (texts_around(self_rc), 0..0),
-+        };
++        if self.anchor_position_byte_offset() < 0 { return false; }
++        // A scroll during the drag may have removed or reused rows. Clear offsets
++        // against the old weak references, then build the new range from live items.
++        clear_group();
++        let texts = texts_around(self_rc);
 +        let rect = window_rect;
 +        let Some(own) = texts.iter().position(|t| t == self_rc) else { return false };
 +        let down = point.y >= rect(self_rc).max_y();
@@ -857,16 +1005,8 @@ diff -ruN a/i-slint-core/items/text.rs b/i-slint-core/items/text.rs
 +                texts.iter().position(|t| rect(t).max_y() >= point.y)
 +            }
 +        });
-+        let Some(target) = target.filter(|t| *t != own) else {
-+            let texts = texts.iter().map(ItemRc::downgrade).collect();
-+            GROUP.with(|g| *g.borrow_mut() = Some(Group { owner: self_rc.downgrade(), texts, selected: before }));
-+            clear_group();
-+            return false;
-+        };
++        let Some(target) = target.filter(|t| *t != own) else { return false };
 +        let selected = own.min(target)..own.max(target) + 1;
-+        for i in before.clone().filter(|i| !selected.contains(i) && *i != own) {
-+            with_text(&texts[i], |t| t.clear_selection());
-+        }
 +        for i in selected.clone() {
 +            let item = &texts[i];
 +            with_text(item, |t| {
@@ -906,7 +1046,7 @@ diff -ruN a/i-slint-core/window.rs b/i-slint-core/window.rs
  /// Override what [`default_window_title`] returns, for this thread.
  ///
  /// A tool that hosts someone else's component, like the Slint viewer, says here what its windows
-@@ -919,7 +924,49 @@
+@@ -919,7 +924,52 @@
      /// `Drop` (if a `DropArea` had previously accepted the matching `DragMove`) or an
      /// `Exit` (if not). The reported `accepted` reflects the rewritten event, so a
      /// `Released` that completes a drop on a non-accepting target reports `accepted = false`.
@@ -914,6 +1054,9 @@ diff -ruN a/i-slint-core/window.rs b/i-slint-core/window.rs
 +    /// A click outside the focused selectable text takes the focus and the selection from it, as
 +    /// in a browser; on the release, so that a menu item can still copy the selection.
 +    pub(crate) fn process_mouse_input(&self, event: MouseEvent) -> Option<MouseDispatchResult> {
++        if matches!(event, MouseEvent::Exit | MouseEvent::Pressed { button: PointerEventButton::Left, .. }) {
++            crate::items::cancel_text_drag();
++        }
 +        if self.drag_selection(&event) {
 +            return Some(MouseDispatchResult { drag_action: None, accepted: true });
 +        }
@@ -957,7 +1100,7 @@ diff -ruN a/i-slint-core/window.rs b/i-slint-core/window.rs
          crate::animations::update_animations(crate::animations::Instant::now(self.context()));
  
          let item_tree = self.try_component()?;
-@@ -941,7 +988,9 @@
+@@ -941,7 +991,9 @@
          }
  
          // handle multiple press release
@@ -968,7 +1111,7 @@ diff -ruN a/i-slint-core/window.rs b/i-slint-core/window.rs
  
          let window_adapter = self.window_adapter();
          let mut mouse_input_state = self.mouse_input_state.take();
-@@ -1471,6 +1520,14 @@
+@@ -1471,6 +1523,14 @@
              item = focus_item.parent_item(ParentItemTraversalMode::StopAtPopups);
          }
  
@@ -983,6 +1126,157 @@ diff -ruN a/i-slint-core/window.rs b/i-slint-core/window.rs
          // Make Tab/Backtab handle keyboard focus
          let extra_mod = internal_key_event.key_event.modifiers.control
              || internal_key_event.key_event.modifiers.meta
+diff -ruN a/i-slint-renderer-skia/itemrenderer.rs b/i-slint-renderer-skia/itemrenderer.rs
+--- i-slint-renderer-skia/itemrenderer.rs
++++ i-slint-renderer-skia/itemrenderer.rs
+@@ -32,6 +32,50 @@
+     transform: i_slint_core::lengths::ItemTransform,
+ }
+
++/// The corners a rounded clip cuts off, as they were before its content was drawn.
++struct CutCorners {
++    /// The clip ends together with this level of the state stack.
++    level: usize,
++    /// The clip and the part of it that can be drawn to, in pixels of the top layer.
++    rect: skia_safe::IRect,
++    visible: skia_safe::IRect,
++    radius: f32,
++    before: Vec<u8>,
++}
++
++impl CutCorners {
++    /// Calls `f` for the runs of pixels on and beyond the rounded edge: their place in the pixels
++    /// of the layer and how much of them the clip covers, from 0 to 256.
++    fn runs(&self, row_bytes: usize, mut f: impl FnMut(core::ops::Range<usize>, i32)) {
++        let Self { rect, visible, radius, .. } = self;
++        for y in rect.top.max(visible.top)..rect.bottom.min(visible.bottom) {
++            // Distances between the centers of the pixel and of the corner's circle.
++            let dy = radius - 0.5 - (y - rect.top).min(rect.bottom - 1 - y) as f32;
++            if dy <= 0. {
++                continue;
++            }
++            let dx = |distance: f32| (distance * distance - dy * dy).max(0.).sqrt();
++            let mut run = |from: i32, to: i32, coverage: i32| {
++                for (from, to) in
++                    [(rect.left + from, rect.left + to), (rect.right - to, rect.right - from)]
++                {
++                    let (from, to) = (from.max(visible.left), to.min(visible.right));
++                    if from < to {
++                        let at = |x: i32| y as usize * row_bytes + x as usize * 4;
++                        f(at(from)..at(to), coverage);
++                    }
++                }
++            };
++            let edge = ((radius - 0.5 - dx(radius + 0.5)).floor() as i32 + 1).max(0);
++            run(0, edge, 0);
++            for column in edge..(radius - 0.5 - dx(radius - 0.5)).ceil() as i32 {
++                let distance = (radius - 0.5 - column as f32).hypot(dy);
++                run(column, column + 1, ((radius + 0.5 - distance) * 256.) as i32);
++            }
++        }
++    }
++}
++
+ pub struct SkiaItemRenderer<'a> {
+     pub canvas: &'a skia_safe::Canvas,
+     pub scale_factor: ScaleFactor,
+@@ -39,6 +83,7 @@
+     surface: Option<&'a dyn crate::Surface>,
+     state_stack: Vec<RenderState>,
+     current_state: RenderState,
++    cut_corners: Vec<CutCorners>,
+     image_cache: &'a ItemCache<Option<skia_safe::Image>>,
+     layer_cache: &'a ItemCache<Option<(PhysicalPoint, skia_safe::Image)>>,
+     path_cache: &'a ItemCache<Option<(Vector2D<f32, PhysicalPx>, skia_safe::Path)>>,
+@@ -73,6 +118,7 @@
+                 alpha: 1.0,
+                 transform: i_slint_core::lengths::ItemTransform::identity(),
+             },
++            cut_corners: Vec::new(),
+             image_cache,
+             layer_cache,
+             path_cache,
+@@ -589,6 +635,36 @@
+         RenderingResult::ContinueRenderingWithoutChildren
+     }
+
++    /// Inside an anti-aliased clip Skia's software rasterizer blends everything row by row, several
++    /// times slower than in a plain rectangle. With access to the pixels, clip to the rectangle and
++    /// put its corners back in `restore_state`. Returns false when that's not possible.
++    fn clip_with_corners(&mut self, shape: &skia_safe::RRect) -> bool {
++        let radii = shape.radii_ref();
++        let Some(origin) = self.translation_origin() else { return false };
++        let Some(layer) = self.canvas.access_top_layer_pixels() else { return false };
++        if layer.info.bytes_per_pixel() != 4 || radii.iter().any(|radius| *radius != radii[0]) {
++            return false;
++        }
++        // The same whole pixels an image inside of the clip is aligned to.
++        let aligned = skia_safe::Point::new(origin.x.round(), origin.y.round());
++        self.canvas.clip_rect(shape.rect().with_offset(aligned - origin), None, false);
++        let Some(visible) = self.canvas.device_clip_bounds() else { return true };
++        if radii[0].x > 0. {
++            let mut corners = CutCorners {
++                level: self.state_stack.len(),
++                rect: shape.rect().with_offset(aligned).round().with_offset(-layer.origin),
++                visible: visible.with_offset(-layer.origin),
++                radius: radii[0].x,
++                before: Vec::new(),
++            };
++            let mut before = Vec::new();
++            corners.runs(layer.row_bytes, |run, _| before.extend_from_slice(&layer.pixels[run]));
++            corners.before = before;
++            self.cut_corners.push(corners);
++        }
++        true
++    }
++
+     // Snap the alignment anchor; the caller restores the canvas when this returns true.
+     fn save_canvas_and_pixel_align_origin(&self, anchor: PhysicalPoint) -> bool {
+         let local_to_device = self.canvas.local_to_device_as_3x3();
+@@ -956,7 +1032,12 @@
+             return;
+         };
+         self.canvas.save();
+-        self.combine_clip(LogicalRect::from_size(size), backdrop_blur.logical_border_radius());
++        let radius = backdrop_blur.logical_border_radius() * self.scale_factor;
++        self.canvas.clip_rrect(
++            to_skia_rrect(&PhysicalRect::from_size(size * self.scale_factor), &radius),
++            None,
++            true,
++        );
+         let paint = Self::backdrop_layer_paint(self.current_state.alpha);
+         let layer = skia_safe::canvas::SaveLayerRec::default()
+             .bounds(&bounds)
+@@ -970,7 +1051,9 @@
+     fn combine_clip(&mut self, rect: LogicalRect, radius: LogicalBorderRadius) -> bool {
+         let rounded_rect =
+             to_skia_rrect(&(rect * self.scale_factor), &(radius * self.scale_factor));
+-        self.canvas.clip_rrect(rounded_rect, None, true);
++        if !self.clip_with_corners(&rounded_rect) {
++            self.canvas.clip_rrect(rounded_rect, None, true);
++        }
+         self.canvas.local_clip_bounds().is_some()
+     }
+
+@@ -1009,6 +1092,18 @@
+     }
+
+     fn restore_state(&mut self) {
++        let level = self.state_stack.len();
++        if let Some(corners) = self.cut_corners.pop_if(|corners| corners.level == level)
++            && let Some(layer) = self.canvas.access_top_layer_pixels()
++        {
++            let mut before = corners.before.iter();
++            corners.runs(layer.row_bytes, |run, coverage| {
++                for (now, before) in layer.pixels[run].iter_mut().zip(&mut before) {
++                    let before = *before as i32;
++                    *now = (before + (((*now as i32 - before) * coverage) >> 8)) as u8;
++                }
++            });
++        }
+         self.current_state = self.state_stack.pop().unwrap();
+         self.canvas.restore();
+     }
 diff -ruN a/i-slint-renderer-skia/software_surface.rs b/i-slint-renderer-skia/software_surface.rs
 --- i-slint-renderer-skia/software_surface.rs
 +++ i-slint-renderer-skia/software_surface.rs
@@ -994,9 +1288,9 @@ diff -ruN a/i-slint-renderer-skia/software_surface.rs b/i-slint-renderer-skia/so
 +            // A Wayland commit that attaches a buffer without any damage is not picked up by
 +            // KWin: it keeps holding the previous buffer and never releases it, so the next
 +            // `buffer_mut()` blocks forever and the window stops answering pings. Present the
-+            // whole buffer instead.
++            // whole buffer instead. Windows doesn't wait for a frame that changes nothing.
 +            if damage_rects.is_empty() {
-+                target_buffer.present()
++                if cfg!(target_os = "windows") { Ok(()) } else { target_buffer.present() }
 +            } else {
 +                target_buffer.present_with_damage(&damage_rects)
 +            }

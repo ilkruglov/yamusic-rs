@@ -68,7 +68,7 @@ impl QueueState {
         self.source = src;
     }
 
-    pub fn set_repeat(&mut self, repeat: Repeat) {
+    pub(super) fn set_repeat(&mut self, repeat: Repeat) {
         self.repeat = if self.source.station().is_some() && repeat == Repeat::All { Repeat::Off } else { repeat };
     }
 

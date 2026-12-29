@@ -68,7 +68,12 @@ fn set_track_liked(tracks: &mut Vec<Track>, track: &Track, liked: bool) -> bool 
     true
 }
 
-type Store = Arc<Mutex<HashMap<String, Slot>>>;
+struct Cache {
+    slots: HashMap<String, Slot>,
+    api: Api,
+    epoch: u64,
+    auth_failed: bool,
+}
 pub type Toast = Arc<Mutex<Option<(String, Instant)>>>;
 pub type Notify = Arc<dyn Fn() + Send + Sync>;
 
@@ -76,7 +81,7 @@ pub type Notify = Arc<dyn Fn() + Send + Sync>;
 pub struct Net {
     pub api: Api,
     pub uid: String,
-    store: Store,
+    store: Arc<Mutex<Cache>>,
     notify: Notify,
     pub toast: Toast,
 }
@@ -209,12 +214,30 @@ impl Net {
     }
 
     pub fn new(api: Api, uid: String, notify: Notify) -> Self {
-        Net { api, uid, store: Default::default(), notify, toast: Default::default() }
+        let cache = Cache { slots: HashMap::new(), api: api.clone(), epoch: 0, auth_failed: false };
+        Net { api, uid, store: Arc::new(Mutex::new(cache)), notify, toast: Default::default() }
+    }
+
+    /// Запросы с прежним токеном не должны заполнять новый кэш или снова вызывать вход.
+    /// Уже отправленные реакции относятся к тому же сеансу.
+    pub fn renewed(&self, api: Api) -> Self {
+        let mut cache = self.store.lock().unwrap();
+        cache.epoch = cache.epoch.wrapping_add(1);
+        cache.slots.clear();
+        cache.auth_failed = false;
+        cache.api = api.clone();
+        Self { api, ..self.clone() }
+    }
+
+    /// Вернуть true один раз, если фоновый запрос получил HTTP 401.
+    pub fn take_auth_failed(&self) -> bool {
+        std::mem::take(&mut self.store.lock().unwrap().auth_failed)
     }
 
     /// None — ещё грузится.
     pub fn get(&self, key: &str) -> Option<Result<Arc<Data>, String>> {
-        let mut st = self.store.lock().unwrap();
+        let mut cache = self.store.lock().unwrap();
+        let st = &mut cache.slots;
         if let Some(s) = st.get_mut(key) {
             s.at = Instant::now();
             return s.data.clone();
@@ -226,24 +249,25 @@ impl Net {
                 st.remove(&k);
             }
         }
-        drop(st);
+        drop(cache);
         self.load(key);
         None
     }
 
     /// Есть ли ключ в кэше (загружен или грузится), без запроса.
     pub fn peek(&self, key: &str) -> Option<()> {
-        self.store.lock().unwrap().contains_key(key).then_some(())
+        self.store.lock().unwrap().slots.contains_key(key).then_some(())
     }
 
     pub fn refresh(&self, key: &str) {
-        let mut st = self.store.lock().unwrap();
+        let mut cache = self.store.lock().unwrap();
+        let st = &mut cache.slots;
         match st.get_mut(key) {
             Some(s) if s.loading => { s.refresh_again = true; return; }
             Some(s) => s.loading = true,
             None => return,
         }
-        drop(st);
+        drop(cache);
         self.load(key);
     }
 
@@ -254,7 +278,7 @@ impl Net {
 
     /// Выкинуть ключ из кэша: при следующем открытии загрузится заново.
     pub fn forget(&self, key: &str) {
-        self.store.lock().unwrap().remove(key);
+        self.store.lock().unwrap().slots.remove(key);
     }
 
     pub fn dislike_saved(&self, track: &Track) {
@@ -264,7 +288,8 @@ impl Net {
     }
 
     fn update_likes(&self, track: &Track, liked: bool, toggled_like: bool) {
-        let mut store = self.store.lock().unwrap();
+        let mut cache = self.store.lock().unwrap();
+        let store = &mut cache.slots;
         for key in ["likes", "collection"] {
             if store.get(key).is_some_and(|s| !s.loading && matches!(s.data, Some(Err(_)))) {
                 store.remove(key);
@@ -294,32 +319,40 @@ impl Net {
                 refill = !liked && (!was_visible || c.likes_preview.len() < c.likes_count.min(8) as usize);
             }
         }
-        drop(store);
+        let refill = refill.then(|| (cache.epoch, cache.api.clone()));
+        drop(cache);
         (self.notify)();
-        if refill {
-            if let Ok((count, tracks)) = self.api.collection_likes() {
-                let mut store = self.store.lock().unwrap();
-                if let Some(Data::Collection(c)) = store.get_mut("collection").and_then(Slot::edit) {
+        if let Some((epoch, api)) = refill {
+            if let Ok((count, tracks)) = api.collection_likes() {
+                let mut cache = self.store.lock().unwrap();
+                if cache.epoch != epoch { return; }
+                if let Some(Data::Collection(c)) = cache.slots.get_mut("collection").and_then(Slot::edit) {
                     c.likes_count = count;
                     c.likes_preview = tracks;
                 }
-                drop(store);
+                drop(cache);
                 (self.notify)();
             }
         }
     }
 
     fn load(&self, key: &str) {
-        let (api, uid, store, notify, key) = (self.api.clone(), self.uid.clone(), self.store.clone(), self.notify.clone(), key.to_string());
+        let (uid, store, notify, key) = (self.uid.clone(), self.store.clone(), self.notify.clone(), key.to_string());
+        let (api, epoch) = {
+            let cache = store.lock().unwrap();
+            (cache.api.clone(), cache.epoch)
+        };
         std::thread::spawn(move || loop {
             let res = fetch(&api, &uid, &key).map(Arc::new);
+            let mut cache = store.lock().unwrap();
+            if cache.epoch != epoch { return; }
             if let Err(e) = &res {
                 log(format!("{key}: {e}"));
+                cache.auth_failed |= crate::api::is_auth_error(e);
             }
-            let mut st = store.lock().unwrap();
-            let slot = st.entry(key.clone()).or_insert(Slot { data: None, loading: true, refresh_again: false, at: Instant::now() });
+            let Some(slot) = cache.slots.get_mut(&key) else { return };
             if !slot.finish_load(res) { continue; }
-            drop(st);
+            drop(cache);
             notify();
             break;
         });
@@ -375,7 +408,7 @@ impl Net {
             Ok(()) => {
                 {
                     let mut store = me.store.lock().unwrap();
-                    if let Some(Data::SearchLanding(l)) = store.get_mut("search-landing").and_then(Slot::edit) {
+                    if let Some(Data::SearchLanding(l)) = store.slots.get_mut("search-landing").and_then(Slot::edit) {
                         l.history.clear();
                     }
                 }
@@ -411,8 +444,8 @@ mod tests {
         let list = ListData { kind: ListKind::Likes, title: String::new(), covers: vec![], tracks, playlist: None, album: None, artist: None };
         {
             let mut store = net.store.lock().unwrap();
-            store.insert("collection".into(), slot(Data::Collection(collection)));
-            store.insert("likes".into(), slot(Data::List(list)));
+            store.slots.insert("collection".into(), slot(Data::Collection(collection)));
+            store.slots.insert("likes".into(), slot(Data::List(list)));
         }
         let snapshot = |key: &str| net.get(key).unwrap().unwrap();
         let open = snapshot("likes");
@@ -437,14 +470,41 @@ mod tests {
         assert_eq!(original.tracks[0].id, "1");
 
         // Коллекцию уже загрузили, а «Мне нравится» ещё не открывали.
-        net.store.lock().unwrap().remove("likes");
+        net.store.lock().unwrap().slots.remove("likes");
         net.like_saved(&track(77), true);
         let preview = snapshot("collection");
         let Data::Collection(c) = &*preview else { unreachable!() };
         assert_eq!((c.likes_count, c.likes_preview[0].id.as_str()), (12, "77"));
         assert!(net.peek("likes").is_none());
-        net.store.lock().unwrap().get_mut("collection").unwrap().loading = true;
+        net.store.lock().unwrap().slots.get_mut("collection").unwrap().loading = true;
         net.like_saved(&track(78), true);
-        assert!(net.store.lock().unwrap()["collection"].refresh_again);
+        assert!(net.store.lock().unwrap().slots["collection"].refresh_again);
     }
+}
+
+#[test]
+fn renewing_credentials_keeps_the_session_but_not_stale_auth_errors() {
+    let original = Net::new(Api::new("old"), "A".into(), Arc::new(|| {}));
+    original.store.lock().unwrap().auth_failed = true;
+    let active = original.renewed(Api::new("new"));
+    assert!(active.same_session(&original));
+    assert_eq!(active.api.token(), "new");
+    assert!(!active.take_auth_failed());
+    let login = |uid: &str| Net::new(Api::new("new"), uid.into(), Arc::new(|| {}));
+    assert!(!active.same_session(&login("A")));
+    assert!(!active.same_session(&login("B")));
+}
+
+#[test]
+fn late_reaction_after_refresh_updates_live_cache() {
+    let old = Net::new(Api::new("one"), "A".into(), Arc::new(|| {}));
+    let net = old.renewed(Api::new("two"));
+    let track = crate::api::parse_track(&serde_json::json!({"id":1, "title":"track"})).unwrap();
+    let list = ListData { kind: ListKind::Likes, title: String::new(), covers: vec![], tracks: vec![track.clone()], playlist: None, album: None, artist: None };
+    let mut store = net.store.lock().unwrap();
+    store.slots.insert("likes".into(), Slot { data: Some(Ok(Arc::new(Data::List(list)))), loading: false, refresh_again: false, at: Instant::now() });
+    drop(store);
+    old.like_saved(&track, false);
+    let list = net.get("likes").unwrap().unwrap();
+    assert!(matches!(list.as_ref(), Data::List(v) if v.tracks.is_empty()));
 }

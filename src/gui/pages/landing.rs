@@ -90,11 +90,12 @@ fn afisha_size(px: u32) -> u32 {
     [100, 200, 400].into_iter().find(|&s| s >= px).unwrap_or(400)
 }
 
-/// Карточка блока лендинга для сетки «Смотреть всё».
+/// Ключ чарта не зависит от последнего открытого списка.
 fn chart_target(p: Option<&Playlist>) -> String {
     p.map_or_else(|| format!("playlist:{CHART_ID}"), |p| yamusic_core::api::target::playlist(&p.uid, &p.kind))
 }
 
+/// Карточка блока лендинга для сетки «Смотреть всё».
 fn grid_card(c: Card2) -> Card {
     Card { title: c.title, subtitle: c.subtitle, year: c.sub2, likes: c.likes, covers: c.covers, round: c.round, explicit: c.explicit, target: c.target, kind: c.kind, lines: Default::default() }
 }
@@ -753,12 +754,11 @@ impl Ctx {
                 app.set_chart_cover(Image::default());
                 if let Some(uri) = p.and_then(|p| p.covers.first().map(String::as_str)).or_else(|| b.tracks.first().and_then(|t| t.cover.as_deref())) {
                     let size = self.size_for(216.0);
-                    let w = self.ui.clone();
-                    self.images.get(&yamusic_core::api::pic(uri, size), size, move |img| {
-                        if let Some(ui) = w.upgrade() {
-                            ui.global::<App>().set_chart_cover(img.clone());
+                    self.images.get(&yamusic_core::api::pic(uri, size), size, move |img| with_ctx(|c| {
+                        if c.same_session(&net) {
+                            c.ui().global::<App>().set_chart_cover(img.clone());
                         }
-                    });
+                    }));
                 }
                 app.set_chart_rows(ModelRc::from(rows));
                 LS.with(|l| {
@@ -862,11 +862,18 @@ impl Ctx {
         LS.with(|l| {
             let mut l = l.borrow_mut();
             l.chart_shown = None;
+            l.chart_tracks.clear();
             l.chart_playlist = None;
         });
         let ui = self.ui();
         let app = ui.global::<App>();
         app.set_chart_rows(ModelRc::default());
+        app.set_chart_title(SharedString::new());
+        app.set_chart_owner(SharedString::new());
+        app.set_chart_total(SharedString::new());
+        app.set_chart_desc(SharedString::new());
+        app.set_chart_liked(false);
+        app.set_chart_loading(true);
         app.set_chart_cover(Image::default());
         app.set_chart_current(-1);
         app.set_chart_source(false);
@@ -953,7 +960,7 @@ impl Ctx {
                 with_ctx(|c| {
                     let ui = c.ui();
                     let app = ui.global::<App>();
-                    if app.get_page() != Page::Grid || c.st.borrow().browse.grid_key.as_deref() != Some(key.as_str())
+                    if !c.same_session(&net) || app.get_page() != Page::Grid || c.st.borrow().browse.grid_key.as_deref() != Some(key.as_str())
                         || (label_releases && app.get_grid_label_popular() != by_popularity) {
                         return;
                     }
@@ -1080,7 +1087,8 @@ pub(super) fn register(app: &App) {
         with_ctx(|c| {
             let tracks = LS.with(|l| l.borrow().chart_tracks.clone());
             let (_, title) = c.chart_id();
-            c.download_list(title, tracks);
+            let Some(key) = c.chart_target() else { return };
+            c.download_list(key, title, tracks);
         })
     });
     app.on_open_chart_menu(|x, y| with_ctx(|c| c.open_chart_menu(x, y)));
@@ -1147,4 +1155,12 @@ pub(super) fn register(app: &App) {
             c.show_grid_tab();
         })
     });
+}
+
+#[cfg(test)]
+#[test]
+fn chart_has_its_own_download_key_even_without_playlist_metadata() {
+    assert_eq!(chart_target(None), format!("playlist:{CHART_ID}"));
+    let chart = Playlist { uid: "12".into(), kind: "34".into(), ..Default::default() };
+    assert_eq!(chart_target(Some(&chart)), "playlist:12:34");
 }

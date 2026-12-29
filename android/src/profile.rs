@@ -174,6 +174,10 @@ pub fn bind(ui: &App, player: &Player) {
     });
 }
 
+pub(crate) fn is_current(api: &Arc<Api>) -> bool {
+    API.with(|a| a.borrow().as_ref().is_some_and(|current| Arc::ptr_eq(current, api)))
+}
+
 /// Имя, логин, аватар и «Меньше ИИ» вошедшего аккаунта.
 pub fn start(ui: &App, api: Arc<Api>) {
     API.with(|a| *a.borrow_mut() = Some(api.clone()));
@@ -183,6 +187,7 @@ pub fn start(ui: &App, api: Arc<Api>) {
         let login = api.account().map(|a| a.login).unwrap_or_default();
         let less_ai = api.account_settings().ok().and_then(|v| v.get("aiContentReductionEnabled").and_then(|b| b.as_bool()));
         let _ = slint::invoke_from_event_loop(move || {
+            if !is_current(&api) { return; }
             let Some(ui) = weak.upgrade() else { return };
             let p = ui.global::<Prof>();
             p.set_login(login.into());
@@ -198,6 +203,7 @@ pub fn start(ui: &App, api: Arc<Api>) {
                         let weak = ui.as_weak();
                         crate::IMAGES.with(|i| {
                             i.get(&url, 160, move |img| {
+                                if !is_current(&api) { return; }
                                 if let Some(ui) = weak.upgrade() {
                                     ui.global::<Prof>().set_avatar(img.clone());
                                 }
@@ -216,6 +222,8 @@ pub fn clear(ui: &App) {
     API.with(|a| *a.borrow_mut() = None);
     let p = ui.global::<Prof>();
     p.set_screen(0);
+    api::LESS_AI.store(false, Relaxed);
+    p.set_less_ai(false);
     p.set_name("".into());
     p.set_login("".into());
     p.set_avatar(Image::default());

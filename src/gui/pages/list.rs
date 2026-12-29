@@ -242,7 +242,8 @@ impl Ctx {
         let app = ui.global::<App>();
         let (first, capacity) = self.list_window.get();
         let st = self.st.borrow();
-        let first = first.min(st.list.view.len());
+        // В конце списка сохраняем размер окна и номера слотов ещё видимых треков.
+        let first = first.min(st.list.view.len().saturating_sub(capacity));
         let visible = &st.list.view[first..(first + capacity).min(st.list.view.len())];
         let disks = app.get_list_disks();
         let nonmusic = list.album.as_ref().is_some_and(|a| crate::gui::playlist_cards::is_nonmusic(&a.kind));
@@ -550,9 +551,7 @@ impl Ctx {
             }
             net.refresh("playlists");
             net.refresh("collection");
-            if let Ok(p) = net.api.pins() {
-                let _ = slint::invoke_from_event_loop(move || with_ctx(|c| c.set_pins(p)));
-            }
+            Self::reload_pins(&net);
         });
     }
 

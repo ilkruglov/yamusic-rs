@@ -41,18 +41,20 @@ pub(crate) fn warn_no_plus(s: &yamusic_core::player::Shared) {
 /// Короткое сообщение над мини-плеером, с любого потока.
 pub fn toast(text: impl Into<String>) {
     let text = text.into();
-    let Some(weak) = UI.get().cloned() else { return };
-    let _ = slint::invoke_from_event_loop(move || {
-        let Some(ui) = weak.upgrade() else { return };
-        ui.global::<Now>().set_toast(text.as_str().into());
-        let weak = ui.as_weak();
-        slint::Timer::single_shot(Duration::from_secs(3), move || {
-            if let Some(ui) = weak.upgrade() {
-                if ui.global::<Now>().get_toast() == text.as_str() {
-                    ui.global::<Now>().set_toast("".into());
-                }
+    let _ = slint::invoke_from_event_loop(move || show_toast(text));
+}
+
+// Для ответов, уже проверивших текущий аккаунт в UI-потоке, не ставим второе событие в очередь.
+fn show_toast(text: String) {
+    let Some(ui) = UI.get().and_then(|w| w.upgrade()) else { return };
+    ui.global::<Now>().set_toast(text.as_str().into());
+    let weak = ui.as_weak();
+    slint::Timer::single_shot(Duration::from_secs(3), move || {
+        if let Some(ui) = weak.upgrade() {
+            if ui.global::<Now>().get_toast() == text.as_str() {
+                ui.global::<Now>().set_toast("".into());
             }
-        });
+        }
     });
 }
 
@@ -257,9 +259,6 @@ fn logout(ui: &App, player: &Player) {
     c.forget_refresh();
     c.token_expires = None;
     c.save();
-    profile::clear(ui);
-    ui.set_tab(0);
-    ui.global::<Pages>().set_shown(false);
     start_login(ui, player.clone());
 }
 
@@ -315,10 +314,11 @@ fn bind_player(ui: &App, player: &Player, sleep: &Rc<RefCell<SleepTimer>>) {
         let (Some(t), Some(api)) = (p.state().track, now::api()) else { return };
         let Some(album) = t.album_id else { return };
         let p = p.clone();
+        let request = p.begin_source_request();
         std::thread::spawn(move || match api.trailer(&format!("albums/{album}")) {
             Ok((title, tracks)) => {
-                p.send(Cmd::PlayList { source: Source::List { kind: ListKind::Album, id: album, title }, tracks, start: 0, after: After::Wave(Source::Wave) });
-                p.send(Cmd::Resume);
+                p.send_for_request(request, Cmd::PlayList { source: Source::List { kind: ListKind::Album, id: album, title }, tracks, start: 0, after: After::Wave(Source::Wave) });
+                p.send_for_request(request, Cmd::Resume);
             }
             Err(e) => log(format!("трейлер: {e}")),
         });
@@ -338,14 +338,9 @@ fn bind_player(ui: &App, player: &Player, sleep: &Rc<RefCell<SleepTimer>>) {
     });
     let p = player.clone();
     now.on_add_to_playlist(move |i| {
-        let (Some(t), Some((uid, list)), Some(api)) = (p.state().track, now::playlist(i as usize), now::api()) else { return };
-        std::thread::spawn(move || match api.add_to_playlist(&uid, &list.kind, &[t]) {
-            Ok(()) => {
-                toast(format!("Добавлено в «{}»", list.title));
-                let _ = slint::invoke_from_event_loop(now::reload_playlists);
-            }
-            Err(e) => log(format!("добавить в плейлист: {e}")),
-        });
+        if let Some(track) = p.state().track {
+            pages::add_to_playlist(i as usize, track);
+        }
     });
     now.on_like_artist(|i| now::toggle_artist_like(i as usize));
     let p = player.clone();
@@ -404,28 +399,28 @@ fn bind_player(ui: &App, player: &Player, sleep: &Rc<RefCell<SleepTimer>>) {
     now.on_load_devices(now::load_devices);
     let p = player.clone();
     now.on_select_device(move |i| {
-        if i < 0 {
-            p.send(Cmd::TransferDevice(
-                None,
-                Box::new(|res| match res {
-                    Ok(()) => {
-                        let _ = slint::invoke_from_event_loop(|| now::mark_active_device(None));
-                    }
-                    Err(e) => toast(format!("Не удалось переключить: {e}")),
-                }),
-            ));
-            return;
-        }
-        let Some(dev) = now::device(i as usize) else { return };
-        let (id, title) = (dev.id, dev.title);
+        let Some(api) = now::api() else { return };
+        let target = if i < 0 {
+            None
+        } else {
+            let Some(dev) = now::device(i as usize) else { return };
+            Some(dev)
+        };
         p.send(Cmd::TransferDevice(
-            Some(id.clone()),
-            Box::new(move |res| match res {
-                Ok(()) => {
-                    toast(format!("Воспроизведение переведено на «{title}»"));
-                    let _ = slint::invoke_from_event_loop(move || now::mark_active_device(Some(&id)));
-                }
-                Err(e) => toast(format!("Не удалось переключить: {e}")),
+            target.as_ref().map(|d| d.id.clone()),
+            Box::new(move |res| {
+                let _ = slint::invoke_from_event_loop(move || {
+                    if !profile::is_current(&api) { return; }
+                    match res {
+                        Ok(()) => {
+                            now::mark_active_device(target.as_ref().map(|d| d.id.as_str()));
+                            if let Some(dev) = target {
+                                show_toast(format!("Воспроизведение переведено на «{}»", dev.title));
+                            }
+                        }
+                        Err(e) => show_toast(format!("Не удалось переключить: {e}")),
+                    }
+                });
             }),
         ));
     });
@@ -484,6 +479,13 @@ fn timer_text(sec: f32) -> String {
 /// Состояние плеера → свойства окна и сцена волны.
 fn sync(ui: &App, player: &Player, wave: &Rc<RefCell<Option<wave_gl::Wave>>>, queue: &Rc<RefCell<Vec<String>>>) {
     let s = player.state();
+    if ui.get_logged_in() && matches!(&s.status, Status::Failed(e) if api::is_auth_error(e)) {
+        // Открываем вход один раз, без отзыва токена и без передачи старого трека новому аккаунту.
+        player.send(Cmd::Logout);
+        PLUS_WARNED.store(false, Ordering::Relaxed);
+        start_login(ui, player.clone());
+        return;
+    }
     now::set_uid(&s.uid);
     now::track_changed(s.track.as_ref());
     pages::source_changed(&s);
@@ -531,10 +533,15 @@ fn sync(ui: &App, player: &Player, wave: &Rc<RefCell<Option<wave_gl::Wave>>>, qu
     let status = s.error.as_ref().map(|(e, _)| e.as_str()).unwrap_or(status);
     now.set_status(status.into());
 
-    let ids: Vec<String> = s.upcoming.iter().map(|t| t.id.clone()).collect();
-    if *queue.borrow() != ids {
+    let queue_changed = {
+        let q = queue.borrow();
+        q.len() != s.upcoming.len() || q.iter().zip(&s.upcoming).any(|(a, b)| a != &b.id)
+    };
+    if queue_changed {
         set_queue(ui, &s.upcoming);
-        *queue.borrow_mut() = ids;
+        let mut q = queue.borrow_mut();
+        q.clear();
+        q.extend(s.upcoming.iter().map(|t| t.id.clone()));
     }
     if wave.borrow_mut().as_mut().is_some_and(|w| w.set_mood(s.track.as_ref().and_then(|t| t.mood))) {
         ui.window().request_redraw();
@@ -562,6 +569,12 @@ fn set_queue(ui: &App, tracks: &[Track]) {
 /// Вход по коду: показать код, открыть ya.ru/device, ждать подтверждения в фоне.
 fn start_login(ui: &App, player: Player) {
     ui.set_logged_in(false);
+    ui.set_started(false);
+    ui.set_tab(0);
+    profile::clear(ui);
+    pages::clear(ui);
+    home::clear(ui);
+    now::clear(ui);
     ui.set_login_code("".into());
     ui.set_login_hint("Получаем код…".into());
     let weak = ui.as_weak();
@@ -780,6 +793,9 @@ fn install_wave(ui: &App, fragment: String, wave: Rc<RefCell<Option<wave_gl::Wav
         }
         slint::RenderingState::BeforeRendering => {
             let Some(ui) = weak.upgrade() else { return };
+            if !ui.get_wave_visible() {
+                return;
+            }
             if let Some(w) = wave.borrow_mut().as_mut() {
                 let size = ui.window().size();
                 let shift = (ui.get_wave_shift() * ui.window().scale_factor()).round() as i32;

@@ -715,6 +715,7 @@ impl Ctx {
                     let key = target::playlist(&pl.uid, &pl.kind);
                     let _ = slint::invoke_from_event_loop(move || {
                         with_ctx(|c| {
+                            if !c.same_session(&net) { return; }
                             c.ui().global::<App>().set_fullscreen(false);
                             c.st.borrow_mut().list.rename_key = Some(key.clone());
                             c.navigate(Page::List, Some(key), true);
@@ -733,6 +734,7 @@ pub(super) fn bind(app: &App) {
     app.on_open_vibe_menu(|x, y| with_ctx(|c| c.open_vibe_menu(x, y)));
     app.on_open_current_artists(|x, y| with_ctx(|c| c.open_current_artists(x, y)));
     app.on_open_list_menu(|x, y| with_ctx(|c| c.open_list_menu(x, y)));
+    app.on_open_artist_menu(|x, y| with_ctx(|c| c.open_artist_menu(x, y)));
     app.on_row_menu(|block, i, x, y| {
         with_ctx(|c| {
             if let Some(t) = c.row_track(&block, i.max(0) as usize) {

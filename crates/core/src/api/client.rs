@@ -231,6 +231,15 @@ fn experiments_on(v: &Value) -> std::collections::HashSet<String> {
         .unwrap_or_default()
 }
 
+/// Ошибка указывает на истёкший или отозванный OAuth-токен (HTTP 401 или отказ `/account/status`).
+pub fn is_auth_error(err: &str) -> bool {
+    // Прямые ссылки на аудио и текст не содержат OAuth-токен.
+    err.starts_with("нет доступа (HTTP 401")
+        || err.starts_with("download-info HTTP 401")
+        || err.starts_with("ynison: HTTP error: 401")
+        || err.starts_with("Яндекс не узнал токен")
+}
+
 #[derive(Clone)]
 pub struct Api {
     #[cfg(test)]
@@ -277,6 +286,11 @@ impl Api {
             stream_http: Client::builder().no_proxy().timeout(timeout).build().unwrap(),
             token: String::new(),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_test_token(&mut self, token: &str) {
+        self.token = token.to_owned();
     }
 
     pub fn token(&self) -> &str {
@@ -326,6 +340,9 @@ impl Api {
     /// Запрос к API, возвращает поле `result`.
     pub(super) fn send(&self, rb: RequestBuilder) -> Res<Value> {
         let (status, text) = self.send_text(rb)?;
+        if status.as_u16() == 401 {
+            return Err(format!("нет доступа (HTTP {status}) — токен не подошёл или истёк"));
+        }
         let v: Value = serde_json::from_str(&text).map_err(|_| format!("HTTP {status}: {}", short(&text)))?;
         if !status.is_success() {
             let msg = v
@@ -333,8 +350,8 @@ impl Api {
                 .or_else(|| v.pointer("/error/name"))
                 .and_then(|m| m.as_str())
                 .unwrap_or("");
-            if status.as_u16() == 401 || status.as_u16() == 403 {
-                return Err(format!("нет доступа (HTTP {status}) — токен не подошёл или истёк. {msg}"));
+            if status.as_u16() == 403 {
+                return Err(format!("нет доступа (HTTP {status}): {msg}"));
             }
             return Err(format!("HTTP {status}: {msg}"));
         }
@@ -367,6 +384,9 @@ impl Api {
     pub(super) fn send_raw(&self, rb: RequestBuilder) -> Res<Value> {
         let (status, text) = self.send_text(rb)?;
         if !status.is_success() {
+            if status.as_u16() == 401 {
+                return Err(format!("нет доступа (HTTP {status}) — токен не подошёл или истёк. {}", short(&text)));
+            }
             return Err(format!("HTTP {status}: {}", short(&text)));
         }
         let v: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
@@ -434,7 +454,10 @@ impl Api {
                     url,
                     again: Again::File { quality: "nq", codec },
                 })
-                .map_err(|e2| format!("download-info: {e1}; get-file-info: {e2}")),
+                .map_err(|e2| {
+                    if is_auth_error(&e2) { e2 } else if is_auth_error(&e1) { e1 }
+                    else { format!("download-info: {e1}; get-file-info: {e2}") }
+                }),
         }
     }
 
@@ -599,6 +622,16 @@ mod tests {
         assert!(browser_url("httpx://music.yandex.ru/").is_none());
         assert!(browser_url("https://music.yandex.ru@evil.com/").is_none());
         assert!(browser_url("").is_none());
+    }
+
+    #[test]
+    fn auth_error_detection_matches_401_and_unknown_token_only() {
+        assert!(is_auth_error("нет доступа (HTTP 401 Unauthorized) — токен не подошёл или истёк."));
+        assert!(is_auth_error("download-info HTTP 401 Unauthorized"));
+        assert!(is_auth_error("ynison: HTTP error: 401 Unauthorized"));
+        assert!(is_auth_error("Яндекс не узнал токен — нужно войти заново"));
+        assert!(!is_auth_error("нет доступа (HTTP 403 Forbidden): private"));
+        assert!(!is_auth_error("сеть: connection reset"));
     }
 
     #[test]
@@ -816,4 +849,11 @@ pub fn cancellable_reader<'a, R: std::io::Read + 'a>(input: R, stop: &'a std::sy
 
 pub fn check_download(stop: &std::sync::atomic::AtomicBool) -> std::io::Result<()> {
     if stop.load(std::sync::atomic::Ordering::Relaxed) { Err(std::io::Error::other(STOPPED)) } else { Ok(()) }
+}
+
+#[test]
+fn unauthenticated_download_cannot_expire_the_session() {
+    assert!(!is_auth_error("HTTP 401 Unauthorized"));
+    assert!(!is_auth_error("текст: HTTP 401 Unauthorized"));
+    assert!(!is_auth_error("HTTP 500: upstream HTTP 401 Unauthorized"));
 }

@@ -665,7 +665,10 @@ component ListContent inherits TouchArea {
             color: Theme.controls-color-primary-text-enabled-variant;
         }
 
-        for k in (about ? 0 : App.tracks.length): Rectangle {
+        // Сохраняем одну строку для трека при сдвиге окна видимых записей.
+        for row in (about ? 0 : App.tracks.length): Rectangle {
+            property <int> slots: max(1, App.tracks.length);
+            property <int> k: mod(row + slots - mod(App.list-first, slots), slots);
             property <int> idx: App.list-first + k;
             property <string> track-id: App.tracks[k].id;
             property <int> slot: idx + App.tracks[k].shift;

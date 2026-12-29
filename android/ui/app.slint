@@ -168,12 +168,14 @@ component EdgeSwipeGuard inherits Window {
     // Зоны системных жестов: «назад» у боковых кромок, «домой» снизу. Жест
     // «назад» начинают не у самой кромки, поэтому боковые полосы шире системных (#123).
     property <length> edge: 48px;
+    property <length> bottom-edge: max(48px, root.safe-area-insets.bottom);
     SwipeGestureHandler {
         width: root.width;
         height: root.height;
-        handle-swipe-left: self.pressed-position.x > root.width - root.edge;
-        handle-swipe-right: self.pressed-position.x < root.edge;
-        handle-swipe-up: self.pressed-position.y > root.height - max(24px, root.safe-area-insets.bottom);
+        property <bool> in-bottom: self.pressed-position.y > root.height - root.bottom-edge;
+        handle-swipe-left: self.pressed-position.x > root.width - root.edge || self.in-bottom;
+        handle-swipe-right: self.pressed-position.x < root.edge || self.in-bottom;
+        handle-swipe-up: self.in-bottom;
         @children
     }
 }
@@ -190,6 +192,7 @@ export component App inherits EdgeSwipeGuard {
     // Лёжа на планшете заголовок волны в левой колонке, и пятно встаёт над ним, а не посреди экрана.
     // Пятно движется только на экране волны: под страницами и плеером его не видно.
     out property <bool> wave-moving: Prof.wave-motion && root.logged-in && !Pages.shown && !player.open;
+    out property <bool> wave-visible: !root.logged-in || (!Pages.shown && player.y > 0px);
     // Светлый фон под системными панелями только у страниц: волна, плеер и вход тёмные.
     out property <bool> light-bars: !T.dark && root.logged-in && Pages.shown && !player.open && !Pages.viewer-open;
     callback light-bars-changed(bool);
@@ -445,7 +448,7 @@ export component App inherits EdgeSwipeGuard {
                     property <length> shift: self.pressed && Now.has-track ? self.mouse-x - self.pressed-x : 0px;
                     property <bool> swiping: self.pressed;
                     pointer-event(e) => {
-                        if e.kind == PointerEventKind.up && Now.has-track {
+                        if e.kind == PointerEventKind.up && Now.has-track && abs(self.mouse-x - self.pressed-x) > abs(self.mouse-y - self.pressed-y) {
                             if self.mouse-x - self.pressed-x < -60px {
                                 Now.next();
                             } else if self.mouse-x - self.pressed-x > 60px {
@@ -699,8 +702,28 @@ export component App inherits EdgeSwipeGuard {
     }
 
     // Плеер, листнутый до верха, тянут пальцем вниз, чтобы свернуть.
+    changed logged-in => {
+        if !root.logged-in {
+            player.open = false;
+            player.queue-open = false;
+            player.lyrics-full = false;
+            menu.open = false;
+            quality.open = false;
+            devices.open = false;
+            timer.open = false;
+            Pages.viewer-open = false;
+            Pages.menu-open = false;
+            Pages.pick-open = false;
+            Pages.artists-open = false;
+            Pages.about-open = false;
+            Pages.sort-open = false;
+            Prof.logout-open = false;
+            Prof.about-open = false;
+        }
+    }
     player-swipe := SwipeGestureHandler {
-        enabled: player.open;
+        visible: root.logged-in;
+        enabled: root.logged-in && player.open;
         handle-swipe-down: player.at-top;
         swiped => {
             if self.current-position.y - self.pressed-position.y > 120px {
@@ -711,6 +734,7 @@ export component App inherits EdgeSwipeGuard {
         player := Player {
             width: root.width;
             height: root.height;
+            bottom-inset: root.safe-area-insets.bottom;
             dragging: player-swipe.swiping;
             drag: player-swipe.swiping ? max(0px, player-swipe.current-position.y - player-swipe.pressed-position.y) : 0px;
             open-menu => { menu.open = true; }

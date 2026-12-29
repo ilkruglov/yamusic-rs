@@ -10,6 +10,7 @@ use crate::audio::stream::Buf;
 use crate::config::log;
 use crate::player::{Audio, Msg, PrefetchKey};
 
+use super::output::NO_OUTPUT;
 use super::Engine;
 
 pub(super) fn load_track(api: &Api, t: &Track, quality: u8) -> Res<Audio> {
@@ -71,11 +72,14 @@ impl Engine {
     pub(super) fn start_download(&mut self) {
         let (Some(api), Some(t)) = (self.api.clone(), self.q.current.clone()) else { return };
         let gen = self.gen;
+        // Продление токена может запустить новую загрузку того же трека.
+        self.download_request = self.download_request.wrapping_add(1);
+        let request = self.download_request;
         let tx = self.tx.clone();
         let quality = crate::api::QUALITY.load(std::sync::atomic::Ordering::Relaxed);
         thread::spawn(move || {
             let res = load_track(&api, &t, quality);
-            let _ = tx.send(Msg::Audio { gen, res });
+            let _ = tx.send(Msg::Audio { gen, request, res });
         });
     }
 
@@ -122,12 +126,15 @@ impl Engine {
             let result = self.ensure_audio(Some(rate))
                 .and_then(|()| self.attach_decoder(src, std::time::Duration::from_secs_f32(pos), fade_in));
             if let Err(e) = result {
-                self.ynison.remote_load = None;
                 self.output_error(e);
+                self.error(NO_OUTPUT);
                 self.release_output();
                 self.track_rate = Some(rate);
                 self.held_pos = Some(pos);
                 self.paused = true;
+                if let Some((_, changed)) = &mut self.ynison.remote_load {
+                    *changed = true;
+                }
             }
         }
         self.fade_in = std::time::Duration::ZERO;
@@ -138,14 +145,22 @@ impl Engine {
         }
         if !paused { self.wave.remember_wave(&self.q.source, &self.uid, &t, &self.bg); }
         self.progress_at = Instant::now();
-        let remote = self.ynison.remote_load.take() == Some(self.gen);
-        if !remote || self.ynison.session.is_none() {
-            self.publish_start();
+        match self.ynison.remote_load.take() {
+            Some((gen, changed)) if gen == self.gen && self.ynison.session.is_some() => {
+                if changed {
+                    self.publish_status();
+                }
+            }
+            _ => self.publish_start(),
         }
         self.prefetch_next();
     }
 
     pub(super) fn on_load_error(&mut self, e: String) {
+        if crate::api::is_auth_error(&e) {
+            self.fail_auth(e);
+            return;
+        }
         self.errors_in_row += 1;
         let name = self.q.current.as_ref().map(|t| t.title.clone()).unwrap_or_default();
         self.error(format!("«{name}» не загрузился: {e}"));

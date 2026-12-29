@@ -695,9 +695,14 @@ impl StyledTextItem {
         self.cursor_position_byte_offset.set(crate::styled_text::raw_text_len(&self.text()) as i32);
     }
 
-    /// Clears the selection, leaving the cursor where it is.
+    /// A recycled row can keep keyboard focus. Negative offsets mean there is
+    /// no anchor for Shift-click until a fresh press or explicit selection.
     pub fn clear_selection(self: Pin<&Self>) {
-        self.anchor_position_byte_offset.set(self.cursor_position_byte_offset());
+        if self.mouse_selection.take().get().is_some() {
+            cancel_text_drag();
+        }
+        self.anchor_position_byte_offset.set(-1);
+        self.cursor_position_byte_offset.set(-1);
     }
 
     /// Pressing and dragging selects; a double click selects a word, a triple click a paragraph.
@@ -739,7 +744,7 @@ impl StyledTextItem {
                     true,
                     FocusReason::PointerClick,
                 );
-                let anchor = if shift {
+                let anchor = if shift && self.anchor_position_byte_offset() >= 0 {
                     crate::styled_text::clamp_byte_offset(
                         &styled,
                         self.anchor_position_byte_offset(),
@@ -811,6 +816,14 @@ crate::thread_local! {
     static DRAG: core::cell::RefCell<Option<crate::item_tree::ItemWeak>> = const { core::cell::RefCell::new(None) };
 }
 
+/// Stop a cancelled touch without turning it into a click.
+pub(crate) fn cancel_text_drag() {
+    let owner = DRAG.with(|d| d.borrow_mut().take());
+    if let Some(item) = owner.and_then(|w| w.upgrade()) {
+        with_text(&item, |text| { text.mouse_selection.take(); });
+    }
+}
+
 /// The text a left drag selects in.
 pub(crate) fn dragged_text() -> Option<ItemRc> {
     DRAG.with(|d| d.borrow().as_ref().and_then(|w| w.upgrade()))
@@ -866,7 +879,7 @@ crate::thread_local! {
     static GROUP: core::cell::RefCell<Option<Group>> = const { core::cell::RefCell::new(None) };
 }
 
-/// The selectable texts around the one that has the focus, in tree order, and the run of them
+/// The selectable texts around the one that has the focus, in selection order, and the run of them
 /// that is selected.
 struct Group {
     owner: crate::item_tree::ItemWeak,
@@ -874,8 +887,8 @@ struct Group {
     selected: core::ops::Range<usize>,
 }
 
-/// The selectable texts shown in the `Flickable` around `item`, or in its window, in tree order.
-fn texts_around(item: &ItemRc) -> alloc::vec::Vec<ItemRc> {
+/// The closest scroll area, or the window for items outside a scroll area.
+fn selection_scope(item: &ItemRc) -> ItemRc {
     let mut scope = item.clone();
     while let Some(parent) = scope.parent_item(crate::item_tree::ParentItemTraversalMode::StopAtPopups) {
         scope = parent;
@@ -883,10 +896,15 @@ fn texts_around(item: &ItemRc) -> alloc::vec::Vec<ItemRc> {
             break;
         }
     }
-    selectable_texts(&scope)
+    scope
 }
 
-/// The selectable texts shown in `scope`, in tree order.
+fn texts_around(item: &ItemRc) -> alloc::vec::Vec<ItemRc> {
+    selectable_texts(&selection_scope(item))
+}
+
+/// Virtualized lists reuse rows in cyclic order. Sort each scroll area separately
+/// for both drag and Ctrl+A, keeping the tree order within a line.
 fn selectable_texts(scope: &ItemRc) -> alloc::vec::Vec<ItemRc> {
     let mut texts = alloc::vec::Vec::new();
     scope.visit_descendants(|it| {
@@ -897,6 +915,11 @@ fn selectable_texts(scope: &ItemRc) -> alloc::vec::Vec<ItemRc> {
         }
         core::ops::ControlFlow::<()>::Continue(())
     });
+    for area in texts.chunk_by_mut(|a, b| selection_scope(a) == selection_scope(b)) {
+        if area.len() > 1 && selection_scope(&area[0]).downcast::<super::Flickable>().is_some() {
+            area.sort_by_cached_key(|item| window_rect(item).origin.y as i32);
+        }
+    }
     texts
 }
 
@@ -1038,12 +1061,11 @@ impl StyledTextItem {
     /// Stretches the selection from this text over the texts around it to `point` in the window,
     /// as a drag in a browser does. `false` when the point is over no other text.
     fn select_to(self: Pin<&Self>, self_rc: &ItemRc, point: LogicalPoint, window_adapter: &Rc<dyn WindowAdapter>) -> bool {
-        let (texts, before) = match GROUP.with(|g| g.borrow_mut().take()) {
-            Some(g) if g.owner == self_rc.downgrade() => {
-                (g.texts.iter().filter_map(|t| t.upgrade()).collect(), g.selected)
-            }
-            _ => (texts_around(self_rc), 0..0),
-        };
+        if self.anchor_position_byte_offset() < 0 { return false; }
+        // A scroll during the drag may have removed or reused rows. Clear offsets
+        // against the old weak references, then build the new range from live items.
+        clear_group();
+        let texts = texts_around(self_rc);
         let rect = window_rect;
         let Some(own) = texts.iter().position(|t| t == self_rc) else { return false };
         let down = point.y >= rect(self_rc).max_y();
@@ -1054,16 +1076,8 @@ impl StyledTextItem {
                 texts.iter().position(|t| rect(t).max_y() >= point.y)
             }
         });
-        let Some(target) = target.filter(|t| *t != own) else {
-            let texts = texts.iter().map(ItemRc::downgrade).collect();
-            GROUP.with(|g| *g.borrow_mut() = Some(Group { owner: self_rc.downgrade(), texts, selected: before }));
-            clear_group();
-            return false;
-        };
+        let Some(target) = target.filter(|t| *t != own) else { return false };
         let selected = own.min(target)..own.max(target) + 1;
-        for i in before.clone().filter(|i| !selected.contains(i) && *i != own) {
-            with_text(&texts[i], |t| t.clear_selection());
-        }
         for i in selected.clone() {
             let item = &texts[i];
             with_text(item, |t| {
